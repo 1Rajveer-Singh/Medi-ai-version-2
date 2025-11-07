@@ -1,79 +1,33 @@
-"""Models package for the Medical AI Platform"""
-
-# Import all models and schemas for easy access
-from .base import *
-from .user import *
-from .patient import *
-from .diagnosis import *
-from .image import *
-from .websocket import *
-
-# Legacy compatibility - import from schemas.py
-try:
-    from .schemas import *
-except ImportError:
-    pass
+"""
+Database Models Package
+All SQLAlchemy models for Meadi-AI
+"""
+from .patient import Patient
+from .medical_record import MedicalRecord
+from .analysis_job import AnalysisJob
+from .report import Report
+from .imaging_study import ImagingStudy
+from .notification import Notification
+from .audit_log import AuditLog
+from .system_metric import SystemMetric
+from .user import User
+from .team import Team, TeamMember
+from .diagnosis import Diagnosis
+from .agent_report import AgentReport
 
 __all__ = [
-    # Base models
-    "BaseDocument",
-    "PyObjectId",
-    "HealthResponse", 
-    "ErrorResponse",
-    "PaginationParams",
-    
-    # Enums
-    "UserRole",
-    "PatientStatus", 
-    "RiskLevel",
-    "DiagnosisStatus",
-    "Priority",
-    "AgentStatus", 
-    "ImageType",
-    
-    # User models
-    "User",
-    "UserCreate",
-    "UserLogin", 
-    "UserResponse",
-    "TokenResponse",
-    "UserProfile",
-    
-    # Patient models
-    "Patient",
-    "PatientCreate",
-    "PatientUpdate",
-    "PatientResponse", 
-    "PaginatedPatients",
-    "ContactInfo",
-    "EmergencyContact",
-    "MedicalHistory",
-    
-    # Diagnosis models
-    "Diagnosis",
-    "DiagnosisCreate",
-    "DiagnosisUpdate",
-    "DiagnosisResponse",
-    "DiagnosisRequest",
-    "PatientData",
-    "AIConfig",
-    "Finding", 
-    "DiagnosisResults",
-    "AgentReport",
-    "AgentsReports",
-    "ProgressTracking",
-    
-    # Image models
-    "MedicalImage",
-    "ImageUpload",
-    "ImageResponse",
-    "ImageAnalysisResponse",
-    "ImageAnalysis",
-    
-    # WebSocket models
-    "SystemMetrics",
-    "SystemMetricsLog",
-    "WebSocketMessage",
-    "AgentStatusMessage", 
-    "AnalysisProgressMessage",
+    'Patient',
+    'MedicalRecord',
+    'AnalysisJob',
+    'Report',
+    'ImagingStudy',
+    'Notification',
+    'AuditLog',
+    'SystemMetric',
+    'User',
+    'Team',
+    'TeamMember',
+    'Diagnosis',
+    'AgentReport',
 ]
+

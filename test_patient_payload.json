@@ -1,0 +1,43 @@
+{
+  "mrn": "MRN-2025-000123",
+  "basic_information": {
+    "first_name": "John",
+    "last_name": "Doe",
+    "date_of_birth": "1990-05-15",
+    "gender": "Male",
+    "profile_photo_url": ""
+  },
+  "contact_information": {
+    "phone": "+1234567890",
+    "email": "john.doe@example.com",
+    "address_line1": "123 Main Street",
+    "city": "New York",
+    "state": "NY",
+    "zip_code": "10001",
+    "country": "USA"
+  },
+  "identity_documents": {
+    "aadhaar_number": "123456789012",
+    "pan_number": "ABCDE1234F"
+  },
+  "emergency_contact": {
+    "name": "Jane Doe",
+    "phone": "+0987654321",
+    "relationship": "Spouse"
+  },
+  "insurance_information": {
+    "provider": "Blue Cross",
+    "policy_number": "BC123456"
+  },
+  "previous_hospital_information": {
+    "hospital_name": "General Hospital",
+    "city": "Boston",
+    "state": "MA",
+    "previous_mrn": "OLD-MRN-999"
+  },
+  "consent_information": {
+    "treatment_consent": true,
+    "data_sharing_consent": true,
+    "research_consent": false
+  }
+}

@@ -299,6 +299,172 @@ class MedicalAnalysisAPI {
 
     return await this.createWorkflow(workflowData);
   }
+
+  // ==================== Patient Management ====================
+
+  /**
+   * Generate unique MRN (Medical Record Number)
+   */
+  async generateUniqueMRN() {
+    try {
+      const response = await this.client.post('/patients/generate-mrn');
+      return response.data;
+    } catch (error) {
+      throw new Error(`Failed to generate MRN: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Get patients with pagination and filters
+   */
+  async getPatients({ page = 1, limit = 10, filter = 'all', search = '' } = {}) {
+    try {
+      const params = new URLSearchParams({
+        page: page.toString(),
+        limit: limit.toString(),
+        ...(filter !== 'all' && { filter }),
+        ...(search && { search })
+      });
+      
+      const response = await this.client.get(`/patients?${params}`);
+      return response.data;
+    } catch (error) {
+      throw new Error(`Failed to fetch patients: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Get single patient by ID
+   */
+  async getPatient(patientId) {
+    try {
+      const response = await this.client.get(`/patients/${patientId}`);
+      return response.data;
+    } catch (error) {
+      throw new Error(`Failed to fetch patient: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Create new patient with optional photo upload
+   */
+  async createPatient(patientData, photoFile = null) {
+    try {
+      if (photoFile) {
+        // Create FormData for multipart upload with photo
+        const formData = new FormData();
+        formData.append('photo', photoFile);
+        formData.append('patient_data', JSON.stringify(patientData));
+        
+        const response = await this.client.post('/patients', formData, {
+          headers: {
+            'Content-Type': 'multipart/form-data',
+          }
+        });
+        return response.data;
+      } else {
+        // Send JSON data without photo
+        const response = await this.client.post('/patients', patientData);
+        return response.data;
+      }
+    } catch (error) {
+      throw new Error(`Failed to create patient: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Update existing patient with optional photo upload
+   */
+  async updatePatient(patientId, patientData, photoFile = null) {
+    try {
+      if (photoFile) {
+        // Create FormData for multipart upload with photo
+        const formData = new FormData();
+        formData.append('photo', photoFile);
+        formData.append('patient_data', JSON.stringify(patientData));
+        
+        const response = await this.client.put(`/patients/${patientId}`, formData, {
+          headers: {
+            'Content-Type': 'multipart/form-data',
+          }
+        });
+        return response.data;
+      } else {
+        // Send JSON data without photo
+        const response = await this.client.put(`/patients/${patientId}`, patientData);
+        return response.data;
+      }
+    } catch (error) {
+      throw new Error(`Failed to update patient: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Upload patient photo separately
+   */
+  async uploadPatientPhoto(patientId, photoFile) {
+    try {
+      const formData = new FormData();
+      formData.append('photo', photoFile);
+      
+      const response = await this.client.post(`/patients/${patientId}/photo`, formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        }
+      });
+      return response.data;
+    } catch (error) {
+      throw new Error(`Failed to upload photo: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Get patient photo URL
+   */
+  getPatientPhotoURL(patientId) {
+    return `${API_BASE_URL}/api/${API_VERSION}/patients/${patientId}/photo`;
+  }
+
+  /**
+   * Delete patient photo
+   */
+  async deletePatientPhoto(patientId) {
+    try {
+      const response = await this.client.delete(`/patients/${patientId}/photo`);
+      return response.data;
+    } catch (error) {
+      throw new Error(`Failed to delete photo: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Delete patient
+   */
+  async deletePatient(patientId) {
+    try {
+      const response = await this.client.delete(`/patients/${patientId}`);
+      return response.data;
+    } catch (error) {
+      throw new Error(`Failed to delete patient: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Search patients
+   */
+  async searchPatients(query, filters = {}) {
+    try {
+      const params = new URLSearchParams({
+        q: query,
+        ...filters
+      });
+      
+      const response = await this.client.get(`/patients/search?${params}`);
+      return response.data;
+    } catch (error) {
+      throw new Error(`Failed to search patients: ${error.response?.data?.detail || error.message}`);
+    }
+  }
 }
 
 // Create singleton instance

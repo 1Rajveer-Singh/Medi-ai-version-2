@@ -29,8 +29,10 @@ import {
   Trash2,
   Archive,
   Star,
+  Folder,
 } from "lucide-react";
 import NavigationBar from "../components/NavigationBar";
+import { listReports, downloadReport, deleteReport, getReportStats, triggerDownload } from "../api/reports";
 import toast from "react-hot-toast";
 
 const ReportsPage = () => {
@@ -41,6 +43,83 @@ const ReportsPage = () => {
   const [selectedReport, setSelectedReport] = useState(null);
   const [reports, setReports] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [stats, setStats] = useState(null);
+
+  // Load reports from Output folder on mount
+  useEffect(() => {
+    loadReports();
+    loadStats();
+  }, []);
+
+  const loadReports = async () => {
+    try {
+      setIsLoading(true);
+      const data = await listReports({ limit: 100 });
+      
+      // Transform backend data to match UI format
+      const transformedReports = data.map(report => ({
+        id: report.report_id,
+        title: `${report.analysis_type.replace('_', ' ').toUpperCase()} Analysis Report`,
+        type: report.analysis_type,
+        patient: report.patient_name,
+        patientId: report.patient_id,
+        date: report.created_at,
+        status: "completed",
+        filename: report.filename,
+        fileSize: formatFileSize(report.file_size),
+        filePath: report.file_path,
+      }));
+      
+      setReports(transformedReports);
+    } catch (error) {
+      console.error("Failed to load reports:", error);
+      toast.error("Failed to load reports from Output folder");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loadStats = async () => {
+    try {
+      const data = await getReportStats();
+      setStats(data);
+    } catch (error) {
+      console.error("Failed to load stats:", error);
+    }
+  };
+
+  const formatFileSize = (bytes) => {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  };
+
+  const handleDownload = async (reportId, filename) => {
+    try {
+      toast.loading("Downloading report...", { id: "download" });
+      const blob = await downloadReport(reportId);
+      triggerDownload(blob, filename);
+      toast.success("Report downloaded successfully", { id: "download" });
+    } catch (error) {
+      console.error("Failed to download report:", error);
+      toast.error("Failed to download report", { id: "download" });
+    }
+  };
+
+  const handleDelete = async (reportId) => {
+    if (!confirm("Are you sure you want to delete this report?")) return;
+    
+    try {
+      toast.loading("Deleting report...", { id: "delete" });
+      await deleteReport(reportId);
+      toast.success("Report deleted successfully", { id: "delete" });
+      loadReports(); // Reload list
+      loadStats(); // Reload stats
+    } catch (error) {
+      console.error("Failed to delete report:", error);
+      toast.error("Failed to delete report", { id: "delete" });
+    }
+  };
 
   // Report Types
   const reportTypes = [
@@ -67,119 +146,43 @@ const ReportsPage = () => {
     },
   ];
 
-  // Mock reports data
-  const mockReports = [
-    {
-      id: "RPT-2024-001",
-      title: "Comprehensive AI Medical Analysis",
-      type: "analysis",
-      patient: "John Doe",
-      patientId: "PT-2024-001",
-      date: "2024-11-06T14:30:00",
-      status: "completed",
-      priority: "high",
-      confidence: 92,
-      findings: 5,
-      recommendations: 7,
-      generatedBy: "Multi-Agent AI System",
-      fileSize: "2.4 MB",
-    },
-    {
-      id: "RPT-2024-002",
-      title: "Chest X-Ray Analysis Report",
-      type: "imaging",
-      patient: "Sarah Johnson",
-      patientId: "PT-2024-002",
-      date: "2024-11-06T10:15:00",
-      status: "completed",
-      priority: "routine",
-      confidence: 88,
-      findings: 3,
-      recommendations: 4,
-      generatedBy: "MONAI Imaging AI",
-      fileSize: "3.1 MB",
-    },
-    {
-      id: "RPT-2024-003",
-      title: "Drug Interaction Safety Report",
-      type: "drug",
-      patient: "Michael Chen",
-      patientId: "PT-2024-003",
-      date: "2024-11-05T16:45:00",
-      status: "completed",
-      priority: "urgent",
-      confidence: 95,
-      findings: 2,
-      recommendations: 5,
-      generatedBy: "Drug Safety AI Agent",
-      fileSize: "1.8 MB",
-    },
-    {
-      id: "RPT-2024-004",
-      title: "Clinical Decision Support Report",
-      type: "clinical",
-      patient: "Emily Rodriguez",
-      patientId: "PT-2024-004",
-      date: "2024-11-05T09:20:00",
-      status: "completed",
-      priority: "high",
-      confidence: 90,
-      findings: 6,
-      recommendations: 8,
-      generatedBy: "Clinical Decision AI",
-      fileSize: "2.9 MB",
-    },
-    {
-      id: "RPT-2024-005",
-      title: "Cardiac MRI Analysis",
-      type: "imaging",
-      patient: "David Thompson",
-      patientId: "PT-2024-005",
-      date: "2024-11-04T13:00:00",
-      status: "completed",
-      priority: "routine",
-      confidence: 87,
-      findings: 4,
-      recommendations: 6,
-      generatedBy: "MONAI Imaging AI",
-      fileSize: "4.2 MB",
-    },
-    {
-      id: "RPT-2024-006",
-      title: "Multi-Agent Comprehensive Analysis",
-      type: "analysis",
-      patient: "Lisa Anderson",
-      patientId: "PT-2024-006",
-      date: "2024-11-04T08:30:00",
-      status: "completed",
-      priority: "high",
-      confidence: 93,
-      findings: 7,
-      recommendations: 9,
-      generatedBy: "Multi-Agent AI System",
-      fileSize: "3.5 MB",
-    },
-  ];
-
   useEffect(() => {
-    loadReports();
-  }, [selectedFilter, selectedDateRange]);
+    loadReportsWithFilters();
+  }, [selectedFilter, selectedDateRange, searchQuery]);
 
-  const loadReports = async () => {
-    setIsLoading(true);
-    // Simulate API call
-    setTimeout(() => {
-      let filtered = [...mockReports];
+  const loadReportsWithFilters = async () => {
+    try {
+      setIsLoading(true);
+      const data = await listReports({ limit: 100 });
+      
+      // Transform backend data to match UI format
+      let transformedReports = data.map(report => ({
+        id: report.report_id,
+        title: `${report.analysis_type.replace('_', ' ').toUpperCase()} Analysis Report`,
+        type: report.analysis_type,
+        patient: report.patient_name,
+        patientId: report.patient_id,
+        date: report.created_at,
+        status: "completed",
+        filename: report.filename,
+        fileSize: formatFileSize(report.file_size),
+        filePath: report.file_path,
+        priority: "routine",
+        confidence: 85,
+        findings: 0,
+        recommendations: 0,
+        generatedBy: "Multi-Agent AI System"
+      }));
 
       // Filter by type
       if (selectedFilter !== "all") {
-        filtered = filtered.filter((r) => r.type === selectedFilter);
+        transformedReports = transformedReports.filter((r) => r.type === selectedFilter);
       }
 
       // Filter by date range
       if (selectedDateRange !== "all") {
         const now = new Date();
-        filtered = filtered.filter((r) => {
+        transformedReports = transformedReports.filter((r) => {
           const reportDate = new Date(r.date);
           const diffTime = Math.abs(now - reportDate);
           const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -199,17 +202,22 @@ const ReportsPage = () => {
 
       // Filter by search query
       if (searchQuery) {
-        filtered = filtered.filter(
+        transformedReports = transformedReports.filter(
           (r) =>
             r.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
             r.patient.toLowerCase().includes(searchQuery.toLowerCase()) ||
             r.patientId.toLowerCase().includes(searchQuery.toLowerCase())
         );
       }
-
-      setReports(filtered);
+      
+      setReports(transformedReports);
+    } catch (error) {
+      console.error("Failed to load reports:", error);
+      toast.error("Failed to load reports from Output folder");
+      setReports([]); // Set empty array on error
+    } finally {
       setIsLoading(false);
-    }, 500);
+    }
   };
 
   const getStatusColor = (status) => {
@@ -254,16 +262,39 @@ const ReportsPage = () => {
     toast.success(`Opening report: ${report.title}`);
   };
 
-  const handleDownloadReport = (report) => {
-    toast.success(`Downloading: ${report.title}`);
+  const handleDownloadReport = async (report) => {
+    try {
+      toast.loading("Downloading report...", { id: "download-report" });
+      const blob = await downloadReport(report.id);
+      triggerDownload(blob, report.filename);
+      toast.success(`Downloaded: ${report.filename}`, { id: "download-report" });
+    } catch (error) {
+      console.error("Failed to download report:", error);
+      toast.error("Failed to download report", { id: "download-report" });
+    }
+  };
+
+  const handleDeleteReport = async (report) => {
+    if (!confirm(`Are you sure you want to delete "${report.title}"?`)) return;
+    
+    try {
+      toast.loading("Deleting report...", { id: "delete-report" });
+      await deleteReport(report.id);
+      toast.success("Report deleted successfully", { id: "delete-report" });
+      loadReports(); // Reload the list
+      if (stats) loadStats(); // Reload stats if they exist
+    } catch (error) {
+      console.error("Failed to delete report:", error);
+      toast.error("Failed to delete report", { id: "delete-report" });
+    }
   };
 
   const handlePrintReport = (report) => {
-    toast.success(`Printing: ${report.title}`);
+    toast.info("Print functionality coming soon");
   };
 
   const handleShareReport = (report) => {
-    toast.success(`Sharing: ${report.title}`);
+    toast.info("Share functionality coming soon");
   };
 
   const handleNewAnalysis = () => {
@@ -283,13 +314,28 @@ const ReportsPage = () => {
             className="flex items-center justify-between"
           >
             <div>
-              <h1 className="text-4xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+              <h1 className="text-4xl font-bold text-gray-900 dark:text-gray-100 mb-2 flex items-center">
                 📋 Medical Reports
+                <button
+                  onClick={() => {
+                    loadReports();
+                    if (stats) loadStats();
+                    toast.success("Reports refreshed");
+                  }}
+                  className="ml-4 p-2 text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-all"
+                  title="Refresh reports"
+                >
+                  <RefreshCw className="w-5 h-5" />
+                </button>
               </h1>
               <p className="text-xl text-gray-600 dark:text-gray-400">
                 Access and manage all AI-generated medical reports and analysis
                 results
               </p>
+              <div className="mt-2 flex items-center text-sm text-gray-500 dark:text-gray-400">
+                <Folder className="w-4 h-4 mr-2" />
+                <span>Output Folder: C:/Users/rkste/Desktop/Meadi-ai/Output</span>
+              </div>
             </div>
             <motion.button
               whileHover={{ scale: 1.05 }}
@@ -317,7 +363,7 @@ const ReportsPage = () => {
                   Total Reports
                 </p>
                 <p className="text-3xl font-bold text-gray-900 dark:text-gray-100">
-                  {mockReports.length}
+                  {stats ? stats.total_reports : reports.length}
                 </p>
               </div>
               <div className="p-3 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
@@ -641,6 +687,16 @@ const ReportsPage = () => {
                             className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-700 rounded-lg transition-all"
                           >
                             <Share2 className="w-5 h-5" />
+                          </motion.button>
+
+                          <motion.button
+                            whileHover={{ scale: 1.05 }}
+                            whileTap={{ scale: 0.95 }}
+                            onClick={() => handleDeleteReport(report)}
+                            className="p-2 text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/30 rounded-lg transition-all"
+                            title="Delete report"
+                          >
+                            <Trash2 className="w-5 h-5" />
                           </motion.button>
                         </div>
                       </div>

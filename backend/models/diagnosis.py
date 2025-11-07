@@ -1,135 +1,123 @@
 """
-Diagnosis and AI Analysis Models
+Diagnosis database model for diagnosis workflow
 """
-
-from datetime import datetime
-from typing import Optional, List, Dict, Any, Literal
-from pydantic import BaseModel, Field
-from .base import BaseDocument, PyObjectId, DiagnosisStatus, Priority, AgentStatus
-
-
-class PatientData(BaseModel):
-    """Patient data for diagnosis"""
-    symptoms: List[str] = []
-    vital_signs: Dict[str, Any] = {}
-    medical_history: Dict[str, Any] = {}
+from sqlalchemy import Column, String, Integer, DateTime, Text, Enum, ForeignKey, DECIMAL, ARRAY
+from database_types import JSONBCompat, ARRAYCompat, INETCompat
+from sqlalchemy.sql import func
+from sqlalchemy.orm import relationship
+import enum
+from database import Base
 
 
-class AIConfig(BaseModel):
-    """AI analysis configuration"""
-    models: List[str] = ["vision-transformer", "cnn-ensemble"]
-    analysis_depth: Literal["basic", "standard", "comprehensive"] = "comprehensive"
-    confidence_threshold: float = Field(0.85, ge=0.0, le=1.0)
-    explainability_mode: bool = True
-    real_time_processing: bool = True
-    multi_modal_fusion: bool = True
+class DiagnosisStatus(str, enum.Enum):
+    """Diagnosis status enumeration"""
+    DRAFT = "draft"
+    SUBMITTED = "submitted"
+    IN_PROGRESS = "in_progress"
+    AWAITING_REVIEW = "awaiting_review"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    ARCHIVED = "archived"
 
 
-class Finding(BaseModel):
-    """Medical finding from AI analysis"""
-    region: str
-    finding: str
-    confidence: float = Field(..., ge=0.0, le=100.0)
-    agent: str
-    coordinates: Optional[Dict[str, Any]] = None
+class DiagnosisPriority(str, enum.Enum):
+    """Diagnosis priority enumeration"""
+    ROUTINE = "routine"
+    URGENT = "urgent"
+    EMERGENCY = "emergency"
+    STAT = "stat"
 
 
-class DiagnosisResults(BaseModel):
-    """Diagnosis results from AI analysis"""
-    primary_diagnosis: Optional[str] = None
-    secondary_diagnoses: List[str] = []
-    confidence: float = Field(0.0, ge=0.0, le=100.0)
-    severity: Optional[str] = None
-    findings: List[Finding] = []
-    recommendations: List[str] = []
+class Diagnosis(Base):
+    """
+    Diagnosis model for managing diagnosis workflow
+    """
+    __tablename__ = "diagnoses"
 
-
-class AgentReport(BaseModel):
-    """Individual AI agent report"""
-    status: AgentStatus = AgentStatus.READY
-    progress: float = Field(0.0, ge=0.0, le=100.0)
-    accuracy: Optional[float] = Field(None, ge=0.0, le=100.0)
-    processing_time: Optional[float] = None
-    findings: List[Dict[str, Any]] = []
-    confidence: Optional[float] = Field(None, ge=0.0, le=100.0)
-    interactions_found: Optional[int] = None
-    severity: Optional[str] = None
-    papers_found: Optional[int] = None
-    evidence_level: Optional[str] = None
-    references: List[Dict[str, Any]] = []
-
-
-class AgentsReports(BaseModel):
-    """All AI agents reports"""
-    monai: Optional[AgentReport] = None
-    history: Optional[AgentReport] = None
-    drug_checker: Optional[AgentReport] = None
-    research: Optional[AgentReport] = None
-
-
-class ProgressTracking(BaseModel):
-    """Progress tracking for diagnosis"""
-    percentage: float = Field(0.0, ge=0.0, le=100.0)
-    current_stage: str = "initialized"
-    stages_completed: List[str] = []
-    estimated_completion: Optional[datetime] = None
-
-
-class Diagnosis(BaseDocument):
-    """Diagnosis model"""
-    diagnosis_id: str = Field(..., unique=True)  # Auto-generated unique ID
-    patient_id: PyObjectId
-    status: DiagnosisStatus = DiagnosisStatus.PENDING
-    priority: Priority = Priority.ROUTINE
-    completed_at: Optional[datetime] = None
+    # Primary key
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     
-    # Input data
-    patient_data: Optional[PatientData] = None
-    ai_config: Optional[AIConfig] = None
+    # Unique Diagnosis Identifier
+    diagnosis_id = Column(String(100), unique=True, nullable=False, index=True)
     
-    # Analysis results
-    results: Optional[DiagnosisResults] = None
-    agents_reports: Optional[AgentsReports] = None
+    # Foreign Keys
+    patient_id = Column(Integer, ForeignKey('patients.id', ondelete='SET NULL'), nullable=False, index=True)
+    analysis_job_id = Column(Integer, ForeignKey('analysis_jobs.id', ondelete='SET NULL'), index=True)
     
-    # Progress tracking
-    progress: Optional[ProgressTracking] = None
+    # Basic Information
+    title = Column(String(200), nullable=False)
+    description = Column(Text)
+    chief_complaint = Column(Text)
     
-    # Metadata
-    created_by: PyObjectId  # Reference to User
-
-
-class DiagnosisCreate(BaseModel):
-    """Schema for diagnosis creation"""
-    patient_id: str  # Will be converted to ObjectId
-    priority: Priority = Priority.ROUTINE
-    patient_data: Optional[PatientData] = None
-    ai_config: Optional[AIConfig] = None
-
-
-class DiagnosisUpdate(BaseModel):
-    """Schema for diagnosis updates"""
-    status: Optional[DiagnosisStatus] = None
-    patient_data: Optional[PatientData] = None
-    results: Optional[DiagnosisResults] = None
-    agents_reports: Optional[AgentsReports] = None
-    progress: Optional[ProgressTracking] = None
-
-
-class DiagnosisResponse(BaseModel):
-    """Schema for diagnosis response"""
-    id: str
-    diagnosis_id: str
-    patient_id: str
-    status: DiagnosisStatus
-    priority: Priority
-    progress: Optional[ProgressTracking] = None
-    results: Optional[DiagnosisResults] = None
-    created_at: datetime
-    updated_at: datetime
-
-
-class DiagnosisRequest(BaseModel):
-    """Legacy compatibility - diagnosis request"""
-    patient_id: str
-    priority: str = "routine"
-    patient_data: Optional[Dict[str, Any]] = None
+    # Status and Priority
+    status = Column(Enum(DiagnosisStatus), default=DiagnosisStatus.DRAFT, nullable=False, index=True)
+    priority = Column(Enum(DiagnosisPriority), default=DiagnosisPriority.ROUTINE, nullable=False, index=True)
+    
+    # Clinical Information
+    symptoms = Column(JSONBCompat)  # Array of symptoms
+    vital_signs = Column(JSONBCompat)  # Current vital signs
+    medical_history = Column(Text)
+    family_history = Column(Text)
+    social_history = Column(Text)
+    
+    # Diagnostic Codes
+    icd_codes = Column(ARRAYCompat(String))  # Array of ICD-10 codes
+    primary_diagnosis = Column(String(200))
+    secondary_diagnoses = Column(JSONBCompat)  # Array of secondary diagnoses
+    
+    # Test Results
+    lab_results = Column(JSONBCompat)
+    imaging_results = Column(JSONBCompat)
+    other_test_results = Column(JSONBCompat)
+    
+    # AI Analysis
+    ai_findings = Column(JSONBCompat)  # Array of AI findings
+    ai_confidence = Column(DECIMAL(5, 2))
+    ai_recommendations = Column(JSONBCompat)  # Array of recommendations
+    
+    # Clinical Assessment
+    clinical_findings = Column(Text)
+    differential_diagnoses = Column(JSONBCompat)  # Array of differential diagnoses
+    clinical_impression = Column(Text)
+    treatment_plan = Column(Text)
+    
+    # Provider Information
+    ordering_physician = Column(String(200))
+    reviewing_physician = Column(String(200))
+    consulting_physicians = Column(JSONBCompat)  # Array of consulting physicians
+    
+    # Timeline
+    diagnosis_date = Column(DateTime, nullable=False, index=True)
+    started_at = Column(DateTime)
+    completed_at = Column(DateTime)
+    reviewed_at = Column(DateTime)
+    
+    # Follow-up
+    follow_up_required = Column(String(10))  # Store as string for SQLite compatibility
+    follow_up_date = Column(DateTime)
+    follow_up_notes = Column(Text)
+    
+    # Images and Documents
+    uploaded_images = Column(JSONBCompat)  # Array of image references
+    uploaded_documents = Column(JSONBCompat)  # Array of document references
+    
+    # Comments and Notes
+    comments = Column(JSONBCompat)  # Array of comments
+    internal_notes = Column(Text)
+    
+    # Quality Metrics
+    accuracy_score = Column(DECIMAL(5, 2))
+    completeness_score = Column(DECIMAL(5, 2))
+    
+    # Timestamps
+    created_at = Column(DateTime, server_default=func.now(), nullable=False, index=True)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+    created_by = Column(String(100))
+    updated_by = Column(String(100))
+    
+    # Relationships
+    # patient = relationship("Patient", back_populates="diagnoses")
+    # analysis_job = relationship("AnalysisJob", back_populates="diagnosis")
+    
+    def __repr__(self):
+        return f"<Diagnosis(id={self.id}, diagnosis_id='{self.diagnosis_id}', status='{self.status}')>"
