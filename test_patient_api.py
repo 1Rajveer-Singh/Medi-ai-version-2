@@ -46,6 +46,7 @@ def test_create_patient():
             "previous_mrn": "CH-2020-555"
         },
         "consent_information": {
+            "ai_assist_consent": True,
             "treatment_consent": True,
             "data_sharing_consent": True,
             "research_consent": True
@@ -54,10 +55,21 @@ def test_create_patient():
     
     print("🔹 Testing CREATE patient...")
     try:
-        response = requests.post(f"{BASE_URL}/patients", json=payload)
+        # The backend expects multipart/form-data with 'patient_data' as a JSON string
+        files = {
+            'patient_data': (None, json.dumps(payload), 'application/json'),
+        }
+        # If we had a photo, we would add it here:
+        # 'photo': ('photo.jpg', open('photo.jpg', 'rb'), 'image/jpeg')
+        
+        response = requests.post(f"{BASE_URL}/patients", files=files)
         print(f"Status Code: {response.status_code}")
-        print(f"Response: {json.dumps(response.json(), indent=2)}")
-        return response.json()
+        if response.status_code == 201:
+            print(f"Response: {json.dumps(response.json(), indent=2)}")
+            return response.json()
+        else:
+            print(f"Error Response: {response.text}")
+            return None
     except Exception as e:
         print(f"❌ Error: {e}")
         return None
@@ -68,6 +80,9 @@ def test_get_patients():
     try:
         response = requests.get(f"{BASE_URL}/patients?page=1&limit=10")
         print(f"Status Code: {response.status_code}")
+        if response.status_code != 200:
+             print(f"Error Response: {response.text}")
+             return None
         data = response.json()
         print(f"Total patients: {data.get('total', 0)}")
         print(f"Patients returned: {len(data.get('patients', []))}")

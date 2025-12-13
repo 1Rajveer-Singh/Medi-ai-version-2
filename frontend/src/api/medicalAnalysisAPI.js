@@ -123,6 +123,26 @@ class MedicalAnalysisAPI {
     }
   }
 
+  async getSystemMetrics() {
+    return await this.getAgentsStatus();
+  }
+
+  async getDicomPreview(file) {
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      
+      const response = await this.httpClient.post('/api/v1/multi-agent/preview/dicom', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        responseType: 'blob'
+      });
+      return URL.createObjectURL(response.data);
+    } catch (error) {
+      console.error('DICOM preview failed:', error);
+      throw new Error('Failed to generate DICOM preview');
+    }
+  }
+
   async generateComprehensiveReport(analysisId) {
     try {
       const response = await this.httpClient.get(`/api/v1/multi-agent/reports/generate/${analysisId}`);

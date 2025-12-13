@@ -11,10 +11,15 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
+# Use an in-project virtualenv for Python dependencies
+ENV VIRTUAL_ENV=/app/.venv
+RUN python -m venv "$VIRTUAL_ENV"
+ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
+
 # Copy requirements first for better caching
 COPY requirements.txt requirements-analysis.txt ./
 
-# Install Python dependencies
+# Install Python dependencies inside the virtualenv
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt && \
     pip install --no-cache-dir -r requirements-analysis.txt

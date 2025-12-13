@@ -2,7 +2,7 @@
 API routers
 """
 # Import simple patient router
-from .patients import router as patients_router
+from .patients_enhanced import router as patients_router
 from .analysis_routes import router as analysis_router
 from .reports import router as reports_router
 

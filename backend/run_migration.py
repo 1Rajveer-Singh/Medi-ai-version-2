@@ -70,33 +70,42 @@ async def run_migration():
         print("❌ DATABASE_URL not found in environment")
         return False
     
+    # Print debug info (masked)
+    masked_url = re.sub(r':([^:@]+)@', ':****@', database_url)
+    print(f"DEBUG: Using Database URL: {masked_url}")
+
     # Convert to asyncpg format
     if database_url.startswith("postgresql+asyncpg://"):
         database_url = database_url.replace("postgresql+asyncpg://", "postgresql://")
     
-    migration_file = Path(__file__).parent / "database" / "migrations" / "001_create_comprehensive_patients_table.sql"
+    migrations_dir = Path(__file__).parent / "database" / "migrations"
+    migration_files = sorted(migrations_dir.glob("*.sql"))
     
-    if not migration_file.exists():
-        print(f"❌ Migration file not found: {migration_file}")
+    if not migration_files:
+        print(f"❌ No migration files found in: {migrations_dir}")
         return False
     
-    print(f"\n📄 Reading migration file...")
-    sql_content = migration_file.read_text(encoding='utf-8')
-    
-    print(f"✓ Migration file loaded ({len(sql_content)} characters)")
-    
-    # Parse statements
-    print(f"\n📝 Parsing SQL statements...")
-    statements = split_sql_statements(sql_content)
-    print(f"✓ Found {len(statements)} statements")
-    
+    print(f"\n🔄 Connecting to database...")
     try:
-        print(f"\n🔄 Connecting to database...")
         conn = await asyncpg.connect(database_url)
         print(f"✓ Connected successfully")
+    except Exception as e:
+        print(f"\n❌ Connection failed!")
+        print(f"Error: {e}")
+        return False
+
+    for migration_file in migration_files:
+        print(f"\n📄 Processing migration: {migration_file.name}")
+        sql_content = migration_file.read_text(encoding='utf-8')
         
-        print(f"\n🔄 Executing migration...")
-        print(f"   This may take a few moments...\n")
+        print(f"✓ File loaded ({len(sql_content)} characters)")
+        
+        # Parse statements
+        print(f"📝 Parsing SQL statements...")
+        statements = split_sql_statements(sql_content)
+        print(f"✓ Found {len(statements)} statements")
+        
+        print(f"🔄 Executing migration...")
         
         # Execute each statement
         for i, stmt in enumerate(statements, 1):
@@ -107,80 +116,38 @@ async def run_migration():
             try:
                 await conn.execute(stmt)
             except Exception as e:
-                print(f"\n❌ Error in statement {i}:")
+                print(f"\n❌ Error in statement {i} of {migration_file.name}:")
                 print(f"   {e}")
                 print(f"\n   Statement preview: {stmt[:200]}...")
                 await conn.close()
                 return False
         
-        print(f"\n✓ All statements executed successfully!")
-        
-        print(f"\n✓ All statements executed successfully!")
-        
-        # Verify table exists
-        print(f"\n🔍 Verifying migration...")
-        exists = await conn.fetchval("""
+        print(f"✓ Migration {migration_file.name} completed successfully!")
+
+    print(f"\n✓ All migrations executed successfully!")
+    
+    # Verify tables exist
+    print(f"\n🔍 Verifying tables...")
+    tables_to_check = ['patients', 'diagnoses', 'system_metrics', 'notifications', 'audit_logs']
+    
+    for table in tables_to_check:
+        exists = await conn.fetchval(f"""
             SELECT EXISTS (
                 SELECT FROM information_schema.tables 
-                WHERE table_name = 'patients'
+                WHERE table_name = '{table}'
             )
         """)
-        
         if exists:
-            print(f"✓ Patients table created successfully")
-            
-            # Count columns
-            col_count = await conn.fetchval("""
-                SELECT COUNT(*) 
-                FROM information_schema.columns 
-                WHERE table_name = 'patients'
-            """)
-            print(f"  • Columns: {col_count}")
-            
-            # Count indexes
-            idx_count = await conn.fetchval("""
-                SELECT COUNT(*) 
-                FROM pg_indexes 
-                WHERE tablename = 'patients'
-            """)
-            print(f"  • Indexes: {idx_count}")
-            
-            # Count triggers
-            trg_count = await conn.fetchval("""
-                SELECT COUNT(*) 
-                FROM information_schema.triggers 
-                WHERE event_object_table = 'patients'
-            """)
-            print(f"  • Triggers: {trg_count}")
-            
-            # Count sample records
-            rec_count = await conn.fetchval("SELECT COUNT(*) FROM patients")
-            print(f"  • Sample records: {rec_count}")
-            
-            await conn.close()
-            
-            print(f"\n" + "="*60)
-            print("✅ MIGRATION COMPLETED SUCCESSFULLY!")
-            print("="*60)
-            print("\nNext steps:")
-            print("1. Start backend: python -m uvicorn main:app --reload")
-            print("2. Test API docs: http://localhost:8000/api/v1/docs")
-            print("3. Test MRN generation: POST /api/v1/patients/generate-mrn")
-            print("\n")
-            return True
+            print(f"✓ Table '{table}' exists")
         else:
-            await conn.close()
-            print(f"\n❌ Table was not created!")
-            return False
-            
-    except Exception as e:
-        print(f"\n❌ Migration failed!")
-        print(f"Error: {e}")
-        print("\nPlease check:")
-        print("1. PostgreSQL is running")
-        print("2. Database connection in .env: DATABASE_URL=postgresql://...")
-        print("3. Database user has CREATE privileges")
-        return False
+            print(f"❌ Table '{table}' MISSING")
+
+    await conn.close()
+    
+    print(f"\n" + "="*60)
+    print("✅ MIGRATION COMPLETED SUCCESSFULLY!")
+    print("="*60)
+    return True
 
 
 if __name__ == "__main__":

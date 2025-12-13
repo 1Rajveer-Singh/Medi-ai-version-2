@@ -53,21 +53,60 @@ class Patient(Base):
     Comprehensive Patient Model
     Stores all patient information from the registration form
     """
-    __tablename__ = "patient"
+    __tablename__ = "patients"
     __table_args__ = {'extend_existing': True}
+
+    def __init__(self, **kwargs):
+        # Support legacy keyword "mrn" used by seed scripts/tests
+        if "mrn" in kwargs and "patient_id" not in kwargs:
+            kwargs["patient_id"] = kwargs.pop("mrn")
+
+        # Coerce string inputs into enums for backwards compatibility
+        gender_value = kwargs.get("gender")
+        if isinstance(gender_value, str):
+            normalized = gender_value.lower().replace(" ", "_")
+            try:
+                kwargs["gender"] = Gender(normalized)
+            except ValueError:
+                pass
+
+        blood_type_value = kwargs.get("blood_type")
+        if isinstance(blood_type_value, str):
+            try:
+                kwargs["blood_type"] = BloodType(blood_type_value)
+            except ValueError:
+                kwargs["blood_type"] = BloodType.UNKNOWN
+
+        status_value = kwargs.get("status")
+        if isinstance(status_value, str):
+            try:
+                kwargs["status"] = PatientStatus(status_value)
+            except ValueError:
+                pass
+
+        consent_method_value = kwargs.get("consent_method")
+        if isinstance(consent_method_value, str):
+            normalized = consent_method_value.lower().replace(" ", "_")
+            try:
+                kwargs["consent_method"] = ConsentMethod(normalized)
+            except ValueError:
+                pass
+
+        super().__init__(**kwargs)
 
     # ========== PRIMARY KEY ==========
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     
     # ========== MEDICAL RECORD NUMBER (MRN) ==========
-    patient_id = Column(String(50), unique=True, index=True, nullable=False)  # MRN
+    patient_id = Column("mrn", String(50), unique=True, index=True, nullable=False)  # MRN
     
     # ========== BASIC INFORMATION ==========
     first_name = Column(String(100), nullable=False, index=True)
     last_name = Column(String(100), index=True)
     date_of_birth = Column(Date)
-    gender = Column(Enum(Gender), nullable=False)
-    blood_type = Column(Enum(BloodType), default=BloodType.UNKNOWN)
+    # Use explicit string values for Enum to avoid SQLAlchemy name/value confusion
+    gender = Column(Enum("male", "female", "other", "prefer_not_to_say", name="gender_type", create_type=False), nullable=False)
+    blood_type = Column(Enum("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "Unknown", name="blood_type_enum", create_type=False), default="Unknown")
     
     # Profile photo
     profile_photo_url = Column(String(500))  # Path: img/patients/MRN-2025-123456789.jpg
@@ -123,7 +162,7 @@ class Patient(Base):
     data_sharing_consent = Column(Boolean, default=False)
     research_participation_consent = Column(Boolean, default=False)
     
-    consent_method = Column(Enum(ConsentMethod), default=ConsentMethod.DIGITAL_SIGNATURE)
+    consent_method = Column(Enum("digital_signature", "written", "verbal", name="consent_method_type", create_type=False), default="digital_signature")
     consent_signature = Column(String(200))  # Typed name for digital signature
     consent_timestamp = Column(DateTime, server_default=func.now())
     
@@ -152,7 +191,7 @@ class Patient(Base):
     priority_level = Column(String(20), default='normal')  # 'low', 'normal', 'high', 'critical'
     
     # ========== STATUS & METADATA ==========
-    status = Column(Enum(PatientStatus), default=PatientStatus.ACTIVE, nullable=False, index=True)
+    status = Column(Enum("active", "inactive", "archived", "deceased", name="patient_status", create_type=False), default="active", nullable=False, index=True)
     
     # Audit trail
     created_at = Column(DateTime, server_default=func.now(), nullable=False, index=True)
@@ -183,8 +222,17 @@ class Patient(Base):
     search_vector = Column(TSVECTOR)
 
     def __repr__(self):
-        return f"<Patient(id={self.id}, mrn='{self.mrn}', name='{self.first_name} {self.last_name}')>"
+        return f"<Patient(id={self.id}, mrn='{self.patient_id}', name='{self.first_name} {self.last_name}')>"
     
+    @property
+    def mrn(self) -> Optional[str]:
+        """Backwards-compatible alias for medical record number."""
+        return self.patient_id
+
+    @mrn.setter
+    def mrn(self, value: Optional[str]) -> None:
+        self.patient_id = value
+
     def to_dict(self, include_sensitive: bool = False) -> Dict[str, Any]:
         """
         Convert patient model to dictionary
@@ -197,18 +245,28 @@ class Patient(Base):
         """
         data = {
             "id": self.id,
-            "mrn": self.mrn,
+            "mrn": self.patient_id,
+            "patient_id": self.patient_id,
             
             # Basic information
             "basic_information": {
                 "first_name": self.first_name,
                 "last_name": self.last_name,
                 "date_of_birth": self.date_of_birth.isoformat() if self.date_of_birth else None,
-                "gender": self.gender.value if self.gender else None,
-                "blood_type": self.blood_type.value if self.blood_type else None,
+                "gender": self.gender if self.gender else None,
+                "blood_type": self.blood_type if self.blood_type else None,
                 "profile_photo_url": self.profile_photo_url,
                 "profile_photo_filename": self.profile_photo_filename,
             },
+
+            # Identity documents (non-sensitive fields only by default)
+            "identity_documents": {
+                "identity_type": self.identity_type if include_sensitive else None,
+                "identity_number": self.identity_number if include_sensitive else None,
+                "identity_expiry": self.identity_expiry.isoformat() if (self.identity_expiry and include_sensitive) else None,
+                "aadhaar_number": self.aadhaar_number if include_sensitive else None,
+                "pan_number": self.pan_number if include_sensitive else None,
+            } if include_sensitive else {},
             
             # Contact information
             "contact_information": {
@@ -257,7 +315,7 @@ class Patient(Base):
                 "ai_assist_consent": self.ai_assist_consent,
                 "data_sharing_consent": self.data_sharing_consent,
                 "research_participation_consent": self.research_participation_consent,
-                "consent_method": self.consent_method.value if self.consent_method else None,
+                "consent_method": self.consent_method if self.consent_method else None,
                 "consent_signature": self.consent_signature,
                 "consent_timestamp": self.consent_timestamp.isoformat() if self.consent_timestamp else None,
                 "treatment_consent": self.treatment_consent,
@@ -286,7 +344,7 @@ class Patient(Base):
             
             # Metadata
             "metadata": {
-                "status": self.status.value if self.status else None,
+                "status": self.status if self.status else None,
                 "created_at": self.created_at.isoformat() if self.created_at else None,
                 "updated_at": self.updated_at.isoformat() if self.updated_at else None,
                 "created_by": self.created_by,
@@ -339,8 +397,11 @@ class Patient(Base):
         """Get full path to profile photo for file system access"""
         if self.profile_photo_url:
             import os
-            base_path = r"C:\Users\rkste\Desktop\Meadi-ai"
-            return os.path.join(base_path, self.profile_photo_url.replace('/', '\\'))
+            from pathlib import Path
+            # Use relative path from project root or environment variable
+            project_root = Path(__file__).parent.parent.parent
+            base_path = os.getenv("PROJECT_ROOT", str(project_root))
+            return os.path.join(base_path, self.profile_photo_url.replace('/', os.sep))
         return None
     
     def has_complete_profile(self) -> bool:

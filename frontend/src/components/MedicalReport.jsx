@@ -45,6 +45,8 @@ const MedicalReport = ({ analysisResults, patientInfo, patientId }) => {
         <meta charset="utf-8">
         <title>Medical Analysis Report - ${patientId}</title>
         <style>
+          @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+          
           * {
             margin: 0;
             padding: 0;
@@ -53,467 +55,250 @@ const MedicalReport = ({ analysisResults, patientInfo, patientId }) => {
           
           @page {
             size: A4;
-            margin: 20mm;
+            margin: 15mm;
           }
           
           body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-family: 'Inter', sans-serif;
             background: white;
-            color: #000;
-            line-height: 1.6;
+            color: #1f2937;
+            line-height: 1.5;
+            font-size: 12px;
           }
           
           .report-container {
             max-width: 210mm;
             margin: 0 auto;
             background: white;
-            padding: 20px;
           }
           
           /* Header Styling */
-          .report-header {
-            background: linear-gradient(135deg, #2563eb 0%, #7c3aed 50%, #2563eb 100%);
-            color: white;
-            padding: 30px;
-            margin-bottom: 30px;
-            border-radius: 8px;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          
-          .brand-section {
+          .header {
             display: flex;
             justify-content: space-between;
-            align-items: flex-start;
-            margin-bottom: 20px;
+            align-items: center;
+            padding-bottom: 20px;
+            border-bottom: 2px solid #e5e7eb;
+            margin-bottom: 30px;
           }
           
-          .brand-info h1 {
-            font-size: 32px;
-            font-weight: bold;
-            margin-bottom: 5px;
-          }
-          
-          .brand-info p {
-            font-size: 12px;
-            opacity: 0.9;
-          }
-          
-          .certifications {
+          .brand {
             display: flex;
-            flex-direction: column;
-            gap: 8px;
+            align-items: center;
+            gap: 12px;
           }
           
-          .cert-badge {
-            background: rgba(255, 255, 255, 0.2);
-            padding: 6px 12px;
-            border-radius: 6px;
+          .brand-logo {
+            width: 40px;
+            height: 40px;
+            background: #2563eb;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            font-size: 20px;
+          }
+          
+          .brand-text h1 {
+            font-size: 24px;
+            font-weight: 700;
+            color: #111827;
+            line-height: 1.2;
+          }
+          
+          .brand-text p {
             font-size: 10px;
-            font-weight: 600;
-            white-space: nowrap;
+            color: #6b7280;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
           }
           
           .report-meta {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 15px;
-            border-top: 1px solid rgba(255,255,255,0.3);
-            padding-top: 15px;
+            text-align: right;
           }
           
           .meta-item {
-            font-size: 11px;
+            margin-bottom: 4px;
           }
           
           .meta-label {
-            opacity: 0.8;
-            margin-bottom: 3px;
+            font-size: 10px;
+            color: #6b7280;
+            text-transform: uppercase;
+            font-weight: 600;
           }
           
           .meta-value {
-            font-weight: 600;
-            font-size: 13px;
+            font-size: 12px;
+            font-weight: 500;
+            color: #111827;
           }
-          
-          /* Section Styling */
+
+          /* Patient Info Grid */
           .section {
-            margin-bottom: 25px;
+            margin-bottom: 30px;
             page-break-inside: avoid;
           }
           
-          .section-title {
-            font-size: 18px;
-            font-weight: bold;
-            color: #1e40af;
+          .section-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
             margin-bottom: 15px;
             padding-bottom: 8px;
-            border-bottom: 2px solid #e5e7eb;
+            border-bottom: 1px solid #e5e7eb;
           }
           
-          /* Patient Info Grid */
+          .section-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: #111827;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+          }
+          
           .info-grid {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
             gap: 15px;
-            margin-bottom: 20px;
-          }
-          
-          .info-card {
             background: #f9fafb;
-            padding: 12px;
-            border-radius: 6px;
-            border-left: 3px solid #3b82f6;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #e5e7eb;
           }
           
-          .info-label {
+          .info-item label {
+            display: block;
             font-size: 10px;
             color: #6b7280;
             margin-bottom: 4px;
+            text-transform: uppercase;
+            font-weight: 600;
           }
           
-          .info-value {
+          .info-item span {
             font-size: 14px;
             font-weight: 600;
             color: #111827;
           }
-          
-          /* Metrics Dashboard */
+
+          /* Metrics */
           .metrics-grid {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
-            gap: 15px;
+            gap: 20px;
             margin-bottom: 20px;
           }
           
           .metric-card {
-            padding: 20px;
+            padding: 15px;
             border-radius: 8px;
+            border: 1px solid #e5e7eb;
             text-align: center;
-            border: 2px solid;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
           }
           
-          .metric-card.confidence {
-            background: #ecfdf5;
-            border-color: #10b981;
-          }
-          
-          .metric-card.risk {
-            background: #eff6ff;
-            border-color: #3b82f6;
-          }
-          
-          .metric-card.priority {
-            background: #f5f3ff;
-            border-color: #8b5cf6;
-          }
-          
-          .metric-label {
-            font-size: 12px;
-            font-weight: 600;
-            margin-bottom: 8px;
-            text-transform: uppercase;
-          }
+          .metric-card.confidence { background: #ecfdf5; border-color: #10b981; }
+          .metric-card.risk { background: #eff6ff; border-color: #3b82f6; }
+          .metric-card.priority { background: #f5f3ff; border-color: #8b5cf6; }
           
           .metric-value {
-            font-size: 36px;
-            font-weight: bold;
-            margin-bottom: 5px;
-          }
-          
-          .metric-card.confidence .metric-value { color: #10b981; }
-          .metric-card.risk .metric-value { color: #3b82f6; }
-          .metric-card.priority .metric-value { color: #8b5cf6; }
-          
-          .metric-desc {
-            font-size: 10px;
-            color: #6b7280;
-          }
-          
-          /* Findings List */
-          .findings-list {
-            background: #f9fafb;
-            padding: 20px;
-            border-radius: 8px;
-            border-left: 4px solid #3b82f6;
-          }
-          
-          .findings-list ul {
-            list-style: none;
-            margin: 0;
-            padding: 0;
-          }
-          
-          .findings-list li {
-            padding: 10px 0;
-            padding-left: 30px;
-            position: relative;
-            border-bottom: 1px solid #e5e7eb;
-          }
-          
-          .findings-list li:last-child {
-            border-bottom: none;
-          }
-          
-          .findings-list li:before {
-            content: "✓";
-            position: absolute;
-            left: 0;
-            top: 10px;
-            width: 20px;
-            height: 20px;
-            background: #10b981;
-            color: white;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 12px;
-            font-weight: bold;
-          }
-          
-          /* Recommendations */
-          .recommendations-list {
-            background: #ecfdf5;
-            padding: 20px;
-            border-radius: 8px;
-            border-left: 4px solid #10b981;
-          }
-          
-          .recommendations-list ul {
-            list-style: none;
-            margin: 0;
-            padding: 0;
-          }
-          
-          .recommendations-list li {
-            padding: 10px 0;
-            padding-left: 30px;
-            position: relative;
-            border-bottom: 1px solid #d1fae5;
-          }
-          
-          .recommendations-list li:last-child {
-            border-bottom: none;
-          }
-          
-          .recommendations-list li:before {
-            content: "→";
-            position: absolute;
-            left: 0;
-            top: 10px;
-            color: #10b981;
-            font-weight: bold;
-            font-size: 18px;
-          }
-          
-          /* Medical History */
-          .history-box {
-            background: #f9fafb;
-            padding: 15px;
-            border-radius: 6px;
-            border: 1px solid #e5e7eb;
-            white-space: pre-line;
-            font-size: 13px;
-            line-height: 1.8;
-          }
-          
-          .symptoms-box {
-            background: #fef3c7;
-            border: 1px solid #fbbf24;
-            padding: 12px;
-            border-radius: 6px;
-            margin-bottom: 15px;
-            font-size: 13px;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          
-          /* Certifications Section */
-          .certifications-grid {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 15px;
-            margin-top: 20px;
-          }
-          
-          .cert-seal {
-            text-align: center;
-            padding: 20px;
-            border-radius: 8px;
-            border: 2px solid;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          
-          .cert-seal.ai-verified {
-            background: #eff6ff;
-            border-color: #3b82f6;
-          }
-          
-          .cert-seal.hipaa {
-            background: #ecfdf5;
-            border-color: #10b981;
-          }
-          
-          .cert-seal.fda {
-            background: #f5f3ff;
-            border-color: #8b5cf6;
-          }
-          
-          .seal-icon {
-            width: 60px;
-            height: 60px;
-            margin: 0 auto 10px;
-            background: white;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 24px;
-            font-weight: bold;
-          }
-          
-          .seal-icon.ai-verified { color: #3b82f6; border: 3px solid #3b82f6; }
-          .seal-icon.hipaa { color: #10b981; border: 3px solid #10b981; }
-          .seal-icon.fda { color: #8b5cf6; border: 3px solid #8b5cf6; }
-          
-          .seal-title {
-            font-weight: bold;
-            margin-bottom: 5px;
-            font-size: 14px;
-          }
-          
-          .seal-desc {
-            font-size: 10px;
-            color: #6b7280;
-            margin-bottom: 8px;
-          }
-          
-          .seal-badge {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 12px;
-            font-size: 9px;
-            font-weight: bold;
-            color: white;
-          }
-          
-          .cert-seal.ai-verified .seal-badge { background: #3b82f6; }
-          .cert-seal.hipaa .seal-badge { background: #10b981; }
-          .cert-seal.fda .seal-badge { background: #8b5cf6; }
-          
-          /* Signature Section */
-          .signature-section {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 20px;
-            margin-top: 30px;
-            padding-top: 20px;
-            border-top: 2px solid #e5e7eb;
-          }
-          
-          .signature-box {
-            background: #f9fafb;
-            padding: 15px;
-            border-radius: 6px;
-            border: 1px solid #d1d5db;
-          }
-          
-          .signature-title {
-            font-weight: 600;
-            margin-bottom: 10px;
-            font-size: 13px;
-          }
-          
-          .signature-line {
-            font-family: 'Brush Script MT', cursive;
             font-size: 28px;
-            color: #3b82f6;
-            margin: 15px 0;
-            padding-bottom: 10px;
-            border-bottom: 1px solid #d1d5db;
+            font-weight: 800;
+            margin: 8px 0;
           }
           
-          .signature-details {
-            font-size: 10px;
-            color: #6b7280;
-            line-height: 1.6;
-          }
+          .metric-card.confidence .metric-value { color: #059669; }
+          .metric-card.risk .metric-value { color: #2563eb; }
+          .metric-card.priority .metric-value { color: #7c3aed; }
           
-          .validation-checks {
+          .metric-label {
+            font-size: 11px;
+            font-weight: 600;
+            color: #374151;
+            text-transform: uppercase;
+          }
+
+          /* Lists */
+          .findings-list, .recommendations-list {
+            padding: 0;
             list-style: none;
           }
           
-          .validation-checks li {
-            padding: 6px 0;
-            font-size: 11px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
+          .list-item {
+            position: relative;
+            padding-left: 24px;
+            margin-bottom: 12px;
+            font-size: 13px;
           }
           
-          .validation-checks li:before {
-            content: "✓";
-            color: #10b981;
-            font-weight: bold;
-            font-size: 14px;
+          .list-item:before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 6px;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
           }
           
-          /* Disclaimer */
-          .disclaimer {
-            background: #fffbeb;
-            border: 1px solid #fbbf24;
-            padding: 15px;
-            border-radius: 6px;
-            margin: 25px 0;
-            font-size: 11px;
-            line-height: 1.6;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          
+          .findings-list .list-item:before { background: #2563eb; }
+          .recommendations-list .list-item:before { background: #059669; }
+
           /* Footer */
-          .report-footer {
+          .footer {
+            margin-top: 50px;
+            padding-top: 20px;
+            border-top: 1px solid #e5e7eb;
             text-align: center;
-            padding: 20px 0;
-            margin-top: 30px;
-            border-top: 2px solid #e5e7eb;
             font-size: 10px;
-            color: #6b7280;
+            color: #9ca3af;
           }
           
-          .report-footer p {
-            margin: 5px 0;
+          .badges {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin-bottom: 15px;
           }
           
-          .footer-emphasis {
+          .badge {
+            padding: 4px 8px;
+            background: #f3f4f6;
+            border-radius: 4px;
             font-weight: 600;
-            color: #111827;
+            color: #4b5563;
+            font-size: 9px;
           }
-          
-          @media print {
-            body { margin: 0; }
-            .report-container { padding: 0; }
+
+          .signature-row {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 40px;
+            page-break-inside: avoid;
+          }
+
+          .signature-box {
+            width: 45%;
+            border-top: 1px solid #d1d5db;
+            padding-top: 10px;
+          }
+
+          .signature-box p {
+            font-size: 11px;
+            color: #4b5563;
           }
         </style>
       </head>
       <body>
         <div class="report-container">
-          <!-- Header -->
-          <div class="report-header">
-            <div class="brand-section">
-              <div class="brand-info">
-                <h1>🧠 MedAI</h1>
+          <div class="header">
+            <div class="brand">
+              <div class="brand-logo">M</div>
+              <div class="brand-text">
+                <h1>MedAI</h1>
                 <p>Advanced Medical Intelligence</p>
-                <p>AI-Powered Medical Analysis & Diagnostic Support System</p>
-              </div>
-              <div class="certifications">
-                <div class="cert-badge">🛡️ HIPAA Compliant</div>
-                <div class="cert-badge">🏆 ISO 13485 Certified</div>
-                <div class="cert-badge">✅ FDA Registered</div>
               </div>
             </div>
             <div class="report-meta">
@@ -522,174 +307,114 @@ const MedicalReport = ({ analysisResults, patientInfo, patientId }) => {
                 <div class="meta-value">${reportId}</div>
               </div>
               <div class="meta-item">
-                <div class="meta-label">Generated On</div>
+                <div class="meta-label">Date</div>
                 <div class="meta-value">${currentDate}</div>
               </div>
-              <div class="meta-item">
-                <div class="meta-label">Analysis Type</div>
-                <div class="meta-value">${analysisResults.analysisType}</div>
-              </div>
             </div>
           </div>
-          
-          <!-- Patient Information -->
+
           <div class="section">
-            <h2 class="section-title">👤 Patient Information</h2>
+            <div class="section-header">
+              <h2 class="section-title">Patient Demographics</h2>
+            </div>
             <div class="info-grid">
-              <div class="info-card">
-                <div class="info-label">Patient ID</div>
-                <div class="info-value">${patientId}</div>
+              <div class="info-item">
+                <label>Patient ID</label>
+                <span>${patientId}</span>
               </div>
-              <div class="info-card">
-                <div class="info-label">Age</div>
-                <div class="info-value">${patientInfo.age || "N/A"} years</div>
+              <div class="info-item">
+                <label>Age</label>
+                <span>${patientInfo.age || "N/A"}</span>
               </div>
-              <div class="info-card">
-                <div class="info-label">Gender</div>
-                <div class="info-value">${
-                  patientInfo.gender
-                    ? patientInfo.gender.charAt(0).toUpperCase() +
-                      patientInfo.gender.slice(1)
-                    : "N/A"
-                }</div>
+              <div class="info-item">
+                <label>Gender</label>
+                <span>${patientInfo.gender || "N/A"}</span>
               </div>
-              <div class="info-card">
-                <div class="info-label">Analysis Date</div>
-                <div class="info-value">${currentDate}</div>
+              <div class="info-item">
+                <label>Analysis Type</label>
+                <span>${analysisResults.analysisType}</span>
               </div>
             </div>
-            ${
-              patientInfo.symptoms
-                ? `
-              <div class="symptoms-box">
-                <strong>Presenting Symptoms:</strong><br>
-                ${patientInfo.symptoms}
-              </div>
-            `
-                : ""
-            }
           </div>
-          
-          <!-- Clinical Summary -->
+
           <div class="section">
-            <h2 class="section-title">📊 Clinical Summary</h2>
+            <div class="section-header">
+              <h2 class="section-title">Clinical Analysis Summary</h2>
+            </div>
             <div class="metrics-grid">
               <div class="metric-card confidence">
                 <div class="metric-label">AI Confidence</div>
                 <div class="metric-value">${analysisResults.confidence}%</div>
-                <div class="metric-desc">High Accuracy Analysis</div>
               </div>
               <div class="metric-card risk">
-                <div class="metric-label">Risk Level</div>
+                <div class="metric-label">Risk Assessment</div>
                 <div class="metric-value">${analysisResults.riskScore}</div>
-                <div class="metric-desc">Overall Risk Assessment</div>
               </div>
               <div class="metric-card priority">
-                <div class="metric-label">Priority</div>
+                <div class="metric-label">Priority Level</div>
                 <div class="metric-value">${analysisResults.priority}</div>
-                <div class="metric-desc">Clinical Priority Level</div>
               </div>
             </div>
           </div>
-          
-          <!-- Diagnostic Findings -->
+
           <div class="section">
-            <h2 class="section-title">🔬 Diagnostic Findings</h2>
-            <div class="findings-list">
-              <ul>
-                ${analysisResults.findings
-                  .map((finding) => `<li>${finding}</li>`)
-                  .join("")}
-              </ul>
+            <div class="section-header">
+              <h2 class="section-title">Diagnostic Findings</h2>
             </div>
+            <ul class="findings-list">
+              ${analysisResults.findings
+                .map((f) => `<li class="list-item">${f}</li>`)
+                .join("")}
+            </ul>
           </div>
-          
-          <!-- Clinical Recommendations -->
+
           <div class="section">
-            <h2 class="section-title">💊 Clinical Recommendations</h2>
-            <div class="recommendations-list">
-              <ul>
-                ${analysisResults.recommendations
-                  .map((rec) => `<li>${rec}</li>`)
-                  .join("")}
-              </ul>
+            <div class="section-header">
+              <h2 class="section-title">Clinical Recommendations</h2>
             </div>
+            <ul class="recommendations-list">
+              ${analysisResults.recommendations
+                .map((r) => `<li class="list-item">${r}</li>`)
+                .join("")}
+            </ul>
           </div>
-          
+
           ${
             patientInfo.medicalHistory
               ? `
-          <!-- Medical History -->
           <div class="section">
-            <h2 class="section-title">📋 Medical History</h2>
-            <div class="history-box">${patientInfo.medicalHistory}</div>
+            <div class="section-header">
+              <h2 class="section-title">Medical History Context</h2>
+            </div>
+            <div style="background: #f9fafb; padding: 15px; border-radius: 8px; font-size: 12px; color: #4b5563;">
+              ${patientInfo.medicalHistory}
+            </div>
           </div>
           `
               : ""
           }
-          
-          <!-- Certifications -->
-          <div class="section">
-            <h2 class="section-title">🛡️ Certifications & Authenticity</h2>
-            <div class="certifications-grid">
-              <div class="cert-seal ai-verified">
-                <div class="seal-icon ai-verified">🧠</div>
-                <div class="seal-title">AI Verified</div>
-                <div class="seal-desc">Analysis verified by advanced AI algorithms</div>
-                <span class="seal-badge">CERTIFIED</span>
-              </div>
-              <div class="cert-seal hipaa">
-                <div class="seal-icon hipaa">🛡️</div>
-                <div class="seal-title">HIPAA Compliant</div>
-                <div class="seal-desc">Protected health information secured</div>
-                <span class="seal-badge">COMPLIANT</span>
-              </div>
-              <div class="cert-seal fda">
-                <div class="seal-icon fda">🏆</div>
-                <div class="seal-title">FDA Registered</div>
-                <div class="seal-desc">Meets FDA regulatory standards</div>
-                <span class="seal-badge">REGISTERED</span>
-              </div>
-            </div>
-          </div>
-          
-          <!-- Digital Signature -->
-          <div class="signature-section">
+
+          <div class="signature-row">
             <div class="signature-box">
-              <div class="signature-title">AI System Authentication</div>
-              <div class="signature-line">MedAI System</div>
-              <div class="signature-details">
-                <strong>System:</strong> MedAI Advanced Analysis v3.0<br>
-                <strong>Timestamp:</strong> ${new Date().toISOString()}<br>
-                <strong>Digital Signature:</strong> SHA-256: ${btoa(
-                  reportId + currentDate
-                ).slice(0, 16)}...
-              </div>
+              <p><strong>AI System Verification</strong></p>
+              <p>SHA-256: ${btoa(reportId).slice(0, 16)}...</p>
+              <p>Verified by MedAI Algorithms v3.0</p>
             </div>
             <div class="signature-box">
-              <div class="signature-title">Report Validation</div>
-              <ul class="validation-checks">
-                <li>Verified Analysis - AI algorithms validated</li>
-                <li>Data Integrity Confirmed - No corruption detected</li>
-                <li>Compliance Check Passed - HIPAA & FDA standards met</li>
-              </ul>
+              <p><strong>Clinical Review</strong></p>
+              <p style="margin-top: 20px;">_________________________</p>
+              <p>Physician Signature</p>
             </div>
           </div>
-          
-          <!-- Disclaimer -->
-          <div class="disclaimer">
-            <strong>⚠️ Important Disclaimer:</strong> This AI-generated report is for informational and educational purposes only. 
-            It does not constitute medical advice, diagnosis, or treatment. Always consult with qualified healthcare professionals 
-            for medical decisions. The AI analysis should be used as a supplementary tool to support clinical decision-making, 
-            not as a replacement for professional medical judgment.
-          </div>
-          
-          <!-- Footer -->
-          <div class="report-footer">
-            <p class="footer-emphasis">MedAI - Advanced Medical Intelligence Platform</p>
-            <p>Report ID: ${reportId} | Generated: ${currentDate}</p>
-            <p>© 2024 MedAI. All rights reserved. | support@medai.com | +1 (555) 123-4567</p>
-            <p style="margin-top: 10px; font-style: italic;">This is a computer-generated report. For questions or verification, please contact MedAI support.</p>
+
+          <div class="footer">
+            <div class="badges">
+              <span class="badge">HIPAA Compliant</span>
+              <span class="badge">ISO 13485</span>
+              <span class="badge">FDA Registered</span>
+            </div>
+            <p>This report is generated by MedAI for clinical support purposes only. Final diagnosis requires professional medical review.</p>
+            <p>© 2024 MedAI Platform. All rights reserved.</p>
           </div>
         </div>
       </body>
@@ -705,7 +430,7 @@ const MedicalReport = ({ analysisResults, patientInfo, patientId }) => {
     printWindow.onload = function () {
       setTimeout(() => {
         printWindow.print();
-      }, 250);
+      }, 500);
     };
   };
 

@@ -23,7 +23,11 @@ from io import BytesIO
 router = APIRouter(prefix="/api/v1/reports", tags=["Reports"])
 
 # Output directory configuration
-OUTPUT_DIR = Path(r"C:\Users\rkste\Desktop\Meadi-ai\Output")
+# Use relative path from project root or environment variable
+PROJECT_ROOT = Path(__file__).parent.parent.parent
+# Explicitly use the user's requested path if not overridden by env var
+DEFAULT_OUTPUT_PATH = Path(r"C:\Users\naman\OneDrive\Desktop\Medi-ai-version-2\Output")
+OUTPUT_DIR = Path(os.getenv("OUTPUT_PATH", DEFAULT_OUTPUT_PATH if DEFAULT_OUTPUT_PATH.exists() else PROJECT_ROOT / "Output"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Metadata file to track all reports
@@ -364,8 +368,46 @@ async def list_reports(
     List all PDF reports from Output folder
     """
     try:
+        # Load metadata
         all_reports = load_reports_metadata()
         
+        # Scan directory for PDFs
+        pdf_files = list(OUTPUT_DIR.glob("*.pdf"))
+        
+        # Create a map of filename to metadata
+        metadata_map = {r['filename']: r for r in all_reports}
+        
+        # Check for new files
+        new_reports = []
+        for pdf_file in pdf_files:
+            if pdf_file.name not in metadata_map:
+                # Create dummy metadata for untracked file
+                stat = pdf_file.stat()
+                report_id = f"EXT-{int(stat.st_mtime)}"
+                
+                # Try to parse filename for info: ID_Name_Type.pdf
+                parts = pdf_file.stem.split('_')
+                p_id = parts[0] if len(parts) > 0 else "Unknown"
+                p_name = parts[1] if len(parts) > 1 else "Unknown"
+                a_type = parts[2] if len(parts) > 2 else "manual_upload"
+                
+                new_entry = {
+                    'report_id': report_id,
+                    'filename': pdf_file.name,
+                    'patient_id': p_id,
+                    'patient_name': p_name,
+                    'analysis_type': a_type,
+                    'created_at': datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                    'file_size': stat.st_size,
+                    'file_path': str(pdf_file)
+                }
+                new_reports.append(new_entry)
+                all_reports.append(new_entry)
+        
+        # If we found new files, update metadata file (optional, but good for consistency)
+        if new_reports:
+            save_reports_metadata(all_reports)
+            
         # Filter by patient_id if provided
         if patient_id:
             all_reports = [r for r in all_reports if r['patient_id'] == patient_id]
@@ -373,6 +415,9 @@ async def list_reports(
         # Filter by analysis_type if provided
         if analysis_type:
             all_reports = [r for r in all_reports if r['analysis_type'] == analysis_type]
+        
+        # Sort by created_at desc
+        all_reports.sort(key=lambda x: x['created_at'], reverse=True)
         
         # Limit results
         all_reports = all_reports[:limit]

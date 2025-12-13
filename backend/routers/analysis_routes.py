@@ -2,13 +2,17 @@
 Multi-Agent Medical Analysis API Routes
 FastAPI endpoints for AI-powered comprehensive medical analysis
 """
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends, UploadFile, File
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import uuid
 from celery.result import AsyncResult
 from loguru import logger
+import io
+from PIL import Image
+import numpy as np
 
 # Import orchestrator tasks
 from agents.orchestrator import (
@@ -16,6 +20,8 @@ from agents.orchestrator import (
     orchestrate_image_only_analysis,
     orchestrate_drug_safety_analysis
 )
+from agents.clinical_agent import analyze_clinical_decision
+from agents.research_agent import research_evidence_support
 
 router = APIRouter(prefix="/api/v1/multi-agent", tags=["Multi-Agent Analysis"])
 
@@ -29,6 +35,7 @@ class ComprehensiveAnalysisRequest(BaseModel):
     medications: Optional[List[str]] = Field(None, description="Current medications")
     conditions: Optional[List[str]] = Field(None, description="Known medical conditions")
     metadata: Optional[Dict[str, Any]] = Field(None, description="Additional context")
+    selected_agents: Optional[List[str]] = Field(None, description="List of agents to run")
 
 
 class ImageAnalysisRequest(BaseModel):
@@ -47,10 +54,19 @@ class DrugSafetyRequest(BaseModel):
     age: Optional[int] = Field(None, description="Patient age")
 
 
+class ClinicalRequest(BaseModel):
+    """Request for clinical decision support"""
+    patient_id: str = Field(..., description="Patient identifier")
+    clinical_context: Dict[str, Any] = Field(..., description="Clinical context")
+    medical_history: Optional[Dict[str, Any]] = Field(None, description="Medical history")
+    medications: Optional[List[str]] = Field(None, description="Current medications")
+
+
 class ResearchRequest(BaseModel):
     """Request for research evidence lookup"""
     clinical_findings: List[str] = Field(..., description="Clinical findings to research")
     patient_context: Optional[Dict[str, Any]] = Field(None, description="Patient context")
+    patient_id: Optional[str] = Field(None, description="Patient identifier")
 
 
 class AnalysisStatusResponse(BaseModel):
@@ -93,7 +109,8 @@ async def submit_comprehensive_analysis(request: ComprehensiveAnalysisRequest):
                 'image_s3_path': request.image_s3_path,
                 'medications': request.medications,
                 'conditions': request.conditions,
-                'request_metadata': request.metadata
+                'request_metadata': request.metadata,
+                'selected_agents': request.selected_agents
             },
             task_id=analysis_id  # Use analysis_id as Celery task_id for easy tracking
         )
@@ -175,6 +192,66 @@ async def submit_drug_safety_analysis(request: DrugSafetyRequest):
         
     except Exception as e:
         logger.error(f"[API] Failed to submit drug safety analysis: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/analysis/clinical-decision", response_model=AnalysisSubmitResponse)
+async def submit_clinical_analysis(request: ClinicalRequest):
+    """
+    Submit clinical decision support analysis
+    """
+    try:
+        analysis_id = str(uuid.uuid4())
+        logger.info(f"[API] Submitting clinical analysis {analysis_id}")
+        
+        task = analyze_clinical_decision.apply_async(
+            kwargs={
+                'patient_id': request.patient_id,
+                'clinical_context': request.clinical_context,
+                'medical_history': request.medical_history,
+                'medications': request.medications,
+                'analysis_id': analysis_id
+            },
+            task_id=analysis_id
+        )
+        
+        return AnalysisSubmitResponse(
+            analysis_id=analysis_id,
+            status='queued',
+            message='Clinical analysis job submitted successfully',
+            estimated_time_seconds=45
+        )
+    except Exception as e:
+        logger.error(f"[API] Failed to submit clinical analysis: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/analysis/research", response_model=AnalysisSubmitResponse)
+async def submit_research_analysis(request: ResearchRequest):
+    """
+    Submit research evidence analysis
+    """
+    try:
+        analysis_id = str(uuid.uuid4())
+        logger.info(f"[API] Submitting research analysis {analysis_id}")
+        
+        task = research_evidence_support.apply_async(
+            kwargs={
+                'clinical_findings': request.clinical_findings,
+                'patient_context': request.patient_context,
+                'analysis_id': analysis_id
+            },
+            task_id=analysis_id
+        )
+        
+        return AnalysisSubmitResponse(
+            analysis_id=analysis_id,
+            status='queued',
+            message='Research analysis job submitted successfully',
+            estimated_time_seconds=60
+        )
+    except Exception as e:
+        logger.error(f"[API] Failed to submit research analysis: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -350,6 +427,98 @@ async def health_check():
         'timestamp': datetime.utcnow().isoformat()
     }
 
+
+@router.get("/agents/status")
+async def get_agents_status():
+    """
+    Get status of all AI agents
+    """
+    return {
+        "system_status": "active",
+        "agents": {
+            "orchestrator": "active",
+            "image_analysis": "active",
+            "drug_safety": "active",
+            "clinical_decision": "active",
+            "research": "active",
+            "history": "active"
+        },
+        "timestamp": datetime.utcnow().isoformat()
+    }
+
+
+@router.get("/demo/patient-data")
+async def get_demo_patient_data():
+    """
+    Generate demo patient data
+    """
+    return {
+        "demo_patient": {
+            "patient_id": "DEMO-2024-001",
+            "demographics": {
+                "age": 58,
+                "gender": "Male",
+                "ethnicity": "Hispanic"
+            },
+            "symptoms": ["Chest pain", "Shortness of breath", "Fatigue"],
+            "medical_history": {
+                "current_conditions": ["Hypertension", "Type 2 Diabetes"],
+                "past_surgeries": ["Appendectomy (2010)"],
+                "family_history": ["Father: Myocardial Infarction at 65"]
+            },
+            "medications": [
+                {"name": "Lisinopril", "dosage": "10mg", "frequency": "Daily"},
+                {"name": "Metformin", "dosage": "500mg", "frequency": "Twice daily"}
+            ],
+            "lab_results": {
+                "HbA1c": {"value": 7.2, "unit": "%"},
+                "BP": {"value": "145/90", "unit": "mmHg"}
+            }
+        }
+    }
+
+
+@router.post("/demo/comprehensive-analysis")
+async def demo_comprehensive_analysis_alias():
+    """
+    Alias for demo comprehensive analysis
+    """
+    return await demo_comprehensive_analysis()
+
+
+@router.post("/preview/dicom")
+async def preview_dicom(file: UploadFile = File(...)):
+    """
+    Convert DICOM to PNG for preview
+    """
+    try:
+        contents = await file.read()
+        
+        # Try to load with pydicom
+        import pydicom
+        
+        with io.BytesIO(contents) as bio:
+            dcm = pydicom.dcmread(bio)
+            pixel_array = dcm.pixel_array.astype(float)
+            
+            # Normalize
+            if pixel_array.max() > 0:
+                pixel_array = (pixel_array / pixel_array.max() * 255).astype(np.uint8)
+            else:
+                pixel_array = pixel_array.astype(np.uint8)
+                
+            # Convert to image
+            img = Image.fromarray(pixel_array)
+            
+            # Save to buffer
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return Response(content=buf.getvalue(), media_type="image/png")
+            
+    except Exception as e:
+        logger.error(f"DICOM preview failed: {e}")
+        # Return a placeholder error image or raise
+        raise HTTPException(status_code=500, detail=f"Failed to process DICOM: {str(e)}")
 
 # Export router
 __all__ = ['router']

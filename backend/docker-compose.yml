@@ -11,7 +11,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-meadi_secure_password_2025}
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -29,6 +29,8 @@ services:
     image: redis:7.2-alpine
     container_name: meadi-redis
     command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-meadi_redis_password_2025}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-meadi_redis_password_2025}
     ports:
       - "6379:6379"
     volumes:
@@ -37,10 +39,52 @@ services:
     networks:
       - meadi-network
     healthcheck:
-      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"${REDIS_PASSWORD:-meadi_redis_password_2025}\" --raw ping"]
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+
+  # Backend API Service
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: meadi-backend
+    command: >
+      sh -c "\
+        if [ ! -f /app/.venv/bin/python ]; then \
+          python -m venv /app/.venv && \
+          /app/.venv/bin/pip install --no-cache-dir --upgrade pip && \
+          /app/.venv/bin/pip install --no-cache-dir -r requirements.txt && \
+          /app/.venv/bin/pip install --no-cache-dir -r requirements-analysis.txt; \
+        fi && \
+        /app/.venv/bin/python run_migration.py && \
+        exec /app/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000"
+    env_file:
+      - .env.docker
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://meadi_user:meadi_secure_password_2025@postgres:5432/meadi_db}
+      REDIS_URL: ${REDIS_URL:-redis://:meadi_redis_password_2025@redis:6379/0}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://:meadi_redis_password_2025@redis:6379/1}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://:meadi_redis_password_2025@redis:6379/2}
+      ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+    volumes:
+      - ./:/app
+      - backend_venv:/app/.venv
+      - ../DATA:/app/DATA
+      - ../Output:/app/Output
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - meadi-network
     restart: unless-stopped
 
   # Elasticsearch - Search Engine
@@ -110,6 +154,8 @@ volumes:
   elasticsearch_data:
     driver: local
   pgadmin_data:
+    driver: local
+  backend_venv:
     driver: local
 
 networks:

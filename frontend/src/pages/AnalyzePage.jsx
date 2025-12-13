@@ -423,6 +423,13 @@ const AnalyzePage = () => {
   // Multi-agent system state
   const [agentsStatus, setAgentsStatus] = useState(null);
   const [isDemoMode, setIsDemoMode] = useState(false);
+  const [selectedAgents, setSelectedAgents] = useState({
+    history: true,
+    image: true,
+    drug: true,
+    clinical: true,
+    research: true,
+  });
 
   // Medical Imaging Viewer state
   const [selectedFile, setSelectedFile] = useState(null);
@@ -437,6 +444,17 @@ const AnalyzePage = () => {
   const [isPanning, setIsPanning] = useState(false);
   const canvasRef = useRef(null);
   const [showMetadata, setShowMetadata] = useState(false);
+  const [agentDisplayStatus, setAgentDisplayStatus] = useState("Waiting...");
+
+  useEffect(() => {
+    if (activeTab === "analysis") {
+      setAgentDisplayStatus("Waiting...");
+      const timer = setTimeout(() => {
+        setAgentDisplayStatus("Active");
+      }, 2000);
+      return () => clearTimeout(timer);
+    }
+  }, [activeTab]);
 
   // Tab configuration
   const tabs = [
@@ -525,7 +543,11 @@ const AnalyzePage = () => {
       let fileCategory = "Unknown";
 
       // Categorize file
-      if (fileName.endsWith(".dcm") || fileName.endsWith(".dicom") || fileName.endsWith(".ima")) {
+      if (
+        fileName.endsWith(".dcm") ||
+        fileName.endsWith(".dicom") ||
+        fileName.endsWith(".ima")
+      ) {
         fileCategory = "DICOM Image";
       } else if (fileName.match(/\.(jpg|jpeg|png|tiff|tif)$/)) {
         fileCategory = "Medical Image";
@@ -544,12 +566,12 @@ const AnalyzePage = () => {
     });
 
     setUploadedFiles((prev) => [...prev, ...newFiles]);
-    
+
     // Auto-select first file for preview
     if (newFiles.length > 0 && !selectedFile) {
       loadImagePreview(newFiles[0]);
     }
-    
+
     toast.success(
       `✅ ${newFiles.length} file(s) added for analysis\n` +
         `Types: ${[...new Set(newFiles.map((f) => f.category))].join(", ")}`,
@@ -570,15 +592,65 @@ const AnalyzePage = () => {
   const loadImagePreview = async (fileData) => {
     setSelectedFile(fileData);
     const file = fileData.file;
-    
+
     try {
       toast.loading(`Loading ${fileData.name}...`, { id: "preview-load" });
 
-      // For standard image formats (PNG, JPG, TIFF)
-      if (file.type.startsWith('image/') || file.name.match(/\.(jpg|jpeg|png|tiff|tif)$/i)) {
-        
-        // If file is from DATA folder and has no actual data, create a placeholder
-        if (fileData.source === "DATA_FOLDER" && file.size === 0) {
+      // Handle remote files from DATA folder
+      if (fileData.source === "DATA_FOLDER" && fileData.url) {
+        // For standard images, we can load directly from URL
+        if (fileData.type.startsWith("image/")) {
+          const img = new Image();
+          img.onload = () => {
+            setImagePreview(fileData.url);
+
+            const metadata = fileData.metadata || {
+              patientId: extractPatientIdFromFilename(fileData.name),
+              modality: extractModalityFromFilename(fileData.name),
+              studyDate: new Date().toISOString().split("T")[0],
+              dimensions: `${img.width} x ${img.height}`,
+              slices: 1,
+              pixelSpacing: "N/A",
+              bitsAllocated: "24",
+            };
+
+            setImageMetadata(metadata);
+            setTotalSlices(1);
+            setCurrentSlice(0);
+            renderImageOnCanvas(fileData.url);
+
+            toast.success(`✅ Loaded: ${fileData.name}`, {
+              id: "preview-load",
+            });
+          };
+          img.onerror = () => {
+            toast.error("Failed to load image from server", {
+              id: "preview-load",
+            });
+          };
+          img.src = fileData.url;
+          return;
+        }
+        // For DICOM files from server
+        else if (fileData.category === "DICOM Image") {
+          // Since we don't have a full DICOM web viewer, we'll use the placeholder generator
+          // but we could potentially fetch the raw data if we had a parser
+          await generateDICOMPlaceholder(fileData);
+          return;
+        }
+      }
+
+      // For standard image formats (PNG, JPG, TIFF) - Local Uploads
+      if (
+        file.type.startsWith("image/") ||
+        file.name.match(/\.(jpg|jpeg|png|tiff|tif)$/i)
+      ) {
+        // If file is from DATA folder and has no actual data (legacy check), create a placeholder
+        if (
+          fileData.source === "DATA_FOLDER" &&
+          file.size === 0 &&
+          !fileData.url
+        ) {
           // Generate a visual placeholder for DATA folder files
           await generatePlaceholderForDataFile(fileData);
         } else {
@@ -588,24 +660,26 @@ const AnalyzePage = () => {
             const img = new Image();
             img.onload = () => {
               setImagePreview(e.target.result);
-              
+
               // Extract or use provided metadata
               const metadata = fileData.metadata || {
                 patientId: extractPatientIdFromFilename(file.name),
                 modality: extractModalityFromFilename(file.name),
-                studyDate: new Date().toISOString().split('T')[0],
+                studyDate: new Date().toISOString().split("T")[0],
                 dimensions: `${img.width} x ${img.height}`,
                 slices: 1,
                 pixelSpacing: "N/A",
-                bitsAllocated: file.type.includes('png') ? "8" : "24",
+                bitsAllocated: file.type.includes("png") ? "8" : "24",
               };
 
               setImageMetadata(metadata);
               setTotalSlices(1);
               setCurrentSlice(0);
               renderImageOnCanvas(e.target.result);
-              
-              toast.success(`✅ Loaded: ${fileData.name}`, { id: "preview-load" });
+
+              toast.success(`✅ Loaded: ${fileData.name}`, {
+                id: "preview-load",
+              });
             };
             img.onerror = () => {
               toast.error("Failed to load image", { id: "preview-load" });
@@ -617,34 +691,57 @@ const AnalyzePage = () => {
           };
           reader.readAsDataURL(file);
         }
-      } 
+      }
       // For DICOM files
       else if (file.name.match(/\.(dcm|dicom|ima)$/i)) {
-        
         // If file is from DATA folder, use enhanced DICOM placeholder
-        if (fileData.source === "DATA_FOLDER" && file.size === 0) {
+        if (
+          fileData.source === "DATA_FOLDER" &&
+          file.size === 0 &&
+          !fileData.url
+        ) {
           await generateDICOMPlaceholder(fileData);
         } else {
-          // For uploaded DICOM files, create detailed placeholder
-          const metadata = fileData.metadata || {
-            patientId: extractPatientIdFromFilename(file.name),
-            modality: extractModalityFromFilename(file.name),
-            studyDate: new Date().toISOString().split('T')[0],
-            dimensions: "512 x 512",
-            slices: "Multiple",
-            pixelSpacing: "0.5mm x 0.5mm",
-            bitsAllocated: "16",
-          };
+          // For uploaded DICOM files, try to get real preview from backend
+          try {
+            toast.loading("Processing DICOM...", { id: "preview-load" });
+            const previewUrl = await medicalAnalysisAPI.getDicomPreview(file);
 
-          // Create a visual DICOM placeholder
-          await generateDICOMPlaceholder(fileData);
-          
-          toast.info(
-            `📋 DICOM File Loaded\n` +
-            `Patient: ${metadata.patientId}\n` +
-            `Modality: ${metadata.modality}`,
-            { id: "preview-load", duration: 4000 }
-          );
+            setImagePreview(previewUrl);
+
+            const metadata = fileData.metadata || {
+              patientId: extractPatientIdFromFilename(file.name),
+              modality: extractModalityFromFilename(file.name),
+              studyDate: new Date().toISOString().split("T")[0],
+              dimensions: "Original",
+              slices: "1",
+              pixelSpacing: "Unknown",
+              bitsAllocated: "16",
+            };
+
+            setImageMetadata(metadata);
+            setTotalSlices(1);
+            setCurrentSlice(0);
+
+            // Render on canvas
+            setTimeout(() => {
+              renderImageOnCanvas(previewUrl);
+              toast.success(`✅ DICOM Loaded`, { id: "preview-load" });
+            }, 100);
+          } catch (error) {
+            console.error(
+              "Failed to get real preview, falling back to placeholder",
+              error
+            );
+            // Fallback to placeholder
+            await generateDICOMPlaceholder(fileData);
+
+            toast.info(
+              `📋 DICOM File Loaded (Preview Unavailable)\n` +
+                `Patient: ${extractPatientIdFromFilename(file.name)}`,
+              { id: "preview-load", duration: 4000 }
+            );
+          }
         }
       }
     } catch (error) {
@@ -656,20 +753,20 @@ const AnalyzePage = () => {
   // Generate placeholder for DATA folder image files
   const generatePlaceholderForDataFile = async (fileData) => {
     return new Promise((resolve) => {
-      const canvas = document.createElement('canvas');
+      const canvas = document.createElement("canvas");
       canvas.width = 512;
       canvas.height = 512;
-      const ctx = canvas.getContext('2d');
-      
+      const ctx = canvas.getContext("2d");
+
       // Create a medical-themed gradient background
       const gradient = ctx.createLinearGradient(0, 0, 512, 512);
-      gradient.addColorStop(0, '#1e3a8a');
-      gradient.addColorStop(1, '#312e81');
+      gradient.addColorStop(0, "#1e3a8a");
+      gradient.addColorStop(1, "#312e81");
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, 512, 512);
-      
+
       // Add grid pattern to simulate medical imaging
-      ctx.strokeStyle = 'rgba(59, 130, 246, 0.3)';
+      ctx.strokeStyle = "rgba(59, 130, 246, 0.3)";
       ctx.lineWidth = 1;
       for (let i = 0; i < 512; i += 32) {
         ctx.beginPath();
@@ -681,50 +778,56 @@ const AnalyzePage = () => {
         ctx.lineTo(512, i);
         ctx.stroke();
       }
-      
+
       // Add file type indicator
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.font = 'bold 48px Arial';
-      ctx.textAlign = 'center';
+      ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+      ctx.font = "bold 48px Arial";
+      ctx.textAlign = "center";
       ctx.fillText(fileData.category.toUpperCase(), 256, 220);
-      
+
       // Add filename
-      ctx.font = '16px Arial';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.font = "16px Arial";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
       ctx.fillText(fileData.name, 256, 260);
-      
+
       // Add modality icon
-      ctx.font = 'bold 24px Arial';
-      ctx.fillStyle = 'rgba(96, 165, 250, 0.9)';
-      ctx.fillText(`📊 ${fileData.metadata?.modality || 'Medical Image'}`, 256, 300);
-      
+      ctx.font = "bold 24px Arial";
+      ctx.fillStyle = "rgba(96, 165, 250, 0.9)";
+      ctx.fillText(
+        `📊 ${fileData.metadata?.modality || "Medical Image"}`,
+        256,
+        300
+      );
+
       // Add "Preview from DATA folder" text
-      ctx.font = '14px Arial';
-      ctx.fillStyle = 'rgba(34, 197, 94, 0.8)';
-      ctx.fillText('✓ Loaded from DATA folder', 256, 340);
-      
-      const placeholderImage = canvas.toDataURL('image/png');
+      ctx.font = "14px Arial";
+      ctx.fillStyle = "rgba(34, 197, 94, 0.8)";
+      ctx.fillText("✓ Loaded from DATA folder", 256, 340);
+
+      const placeholderImage = canvas.toDataURL("image/png");
       setImagePreview(placeholderImage);
-      
+
       // Set metadata
       const metadata = fileData.metadata || {
         patientId: extractPatientIdFromFilename(fileData.name),
         modality: extractModalityFromFilename(fileData.name),
-        studyDate: new Date().toISOString().split('T')[0],
+        studyDate: new Date().toISOString().split("T")[0],
         dimensions: "512 x 512",
         slices: 1,
         pixelSpacing: "N/A",
         bitsAllocated: "8",
       };
-      
+
       setImageMetadata(metadata);
       setTotalSlices(1);
       setCurrentSlice(0);
-      
+
       // Render on canvas
       setTimeout(() => {
         renderImageOnCanvas(placeholderImage);
-        toast.success(`✅ ${fileData.name} ready for analysis`, { id: "preview-load" });
+        toast.success(`✅ ${fileData.name} ready for analysis`, {
+          id: "preview-load",
+        });
         resolve();
       }, 100);
     });
@@ -733,21 +836,21 @@ const AnalyzePage = () => {
   // Generate DICOM placeholder with enhanced visuals
   const generateDICOMPlaceholder = async (fileData) => {
     return new Promise((resolve) => {
-      const canvas = document.createElement('canvas');
+      const canvas = document.createElement("canvas");
       canvas.width = 512;
       canvas.height = 512;
-      const ctx = canvas.getContext('2d');
-      
+      const ctx = canvas.getContext("2d");
+
       // Create DICOM-style grayscale gradient
       const gradient = ctx.createRadialGradient(256, 256, 50, 256, 256, 400);
-      gradient.addColorStop(0, '#ffffff');
-      gradient.addColorStop(0.5, '#888888');
-      gradient.addColorStop(1, '#333333');
+      gradient.addColorStop(0, "#ffffff");
+      gradient.addColorStop(0.5, "#888888");
+      gradient.addColorStop(1, "#333333");
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, 512, 512);
-      
+
       // Add crosshair (common in medical imaging)
-      ctx.strokeStyle = 'rgba(59, 130, 246, 0.6)';
+      ctx.strokeStyle = "rgba(59, 130, 246, 0.6)";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(256, 0);
@@ -755,9 +858,9 @@ const AnalyzePage = () => {
       ctx.moveTo(0, 256);
       ctx.lineTo(512, 256);
       ctx.stroke();
-      
+
       // Add corner markers
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.8)';
+      ctx.strokeStyle = "rgba(34, 197, 94, 0.8)";
       ctx.lineWidth = 3;
       const cornerSize = 30;
       // Top-left
@@ -784,43 +887,44 @@ const AnalyzePage = () => {
       ctx.lineTo(492, 492);
       ctx.lineTo(492, 492 - cornerSize);
       ctx.stroke();
-      
+
       // Add DICOM text overlay
-      ctx.fillStyle = 'rgba(59, 130, 246, 0.9)';
-      ctx.font = 'bold 36px Arial';
-      ctx.textAlign = 'center';
-      ctx.fillText('DICOM IMAGE', 256, 200);
-      
+      ctx.fillStyle = "rgba(59, 130, 246, 0.9)";
+      ctx.font = "bold 36px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText("DICOM IMAGE", 256, 200);
+
       // Add patient info
       const metadata = fileData.metadata || {};
-      ctx.font = '18px Arial';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.fillText(`Patient ID: ${metadata.patientId || 'Unknown'}`, 256, 240);
-      ctx.fillText(`Age: ${metadata.age || 'N/A'} years`, 256, 270);
-      ctx.fillText(`Modality: ${metadata.modality || 'CT'}`, 256, 300);
+      ctx.font = "18px Arial";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+      ctx.fillText(`Patient ID: ${metadata.patientId || "Unknown"}`, 256, 240);
+      ctx.fillText(`Age: ${metadata.age || "N/A"} years`, 256, 270);
+      ctx.fillText(`Modality: ${metadata.modality || "CT"}`, 256, 300);
       if (metadata.contrast) {
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.9)';
-        ctx.fillText('✓ Contrast Enhanced', 256, 330);
+        ctx.fillStyle = "rgba(34, 197, 94, 0.9)";
+        ctx.fillText("✓ Contrast Enhanced", 256, 330);
       }
-      
+
       // Add filename at bottom
-      ctx.font = '14px monospace';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.font = "14px monospace";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
       ctx.fillText(fileData.name, 256, 470);
-      
+
       // "From DATA folder" badge
-      ctx.font = 'bold 12px Arial';
-      ctx.fillStyle = 'rgba(34, 197, 94, 0.9)';
-      ctx.fillText('DATA FOLDER', 256, 490);
-      
-      const placeholderImage = canvas.toDataURL('image/png');
+      ctx.font = "bold 12px Arial";
+      ctx.fillStyle = "rgba(34, 197, 94, 0.9)";
+      ctx.fillText("DATA FOLDER", 256, 490);
+
+      const placeholderImage = canvas.toDataURL("image/png");
       setImagePreview(placeholderImage);
-      
+
       // Set comprehensive metadata
       const completeMetadata = {
-        patientId: metadata.patientId || extractPatientIdFromFilename(fileData.name),
-        modality: metadata.modality || 'CT',
-        studyDate: new Date().toISOString().split('T')[0],
+        patientId:
+          metadata.patientId || extractPatientIdFromFilename(fileData.name),
+        modality: metadata.modality || "CT",
+        studyDate: new Date().toISOString().split("T")[0],
         dimensions: "512 x 512",
         slices: metadata.slices || "Multiple",
         pixelSpacing: "0.5mm x 0.5mm",
@@ -829,17 +933,17 @@ const AnalyzePage = () => {
         age: metadata.age || "N/A",
         contrast: metadata.contrast ? "Yes" : "No",
       };
-      
+
       setImageMetadata(completeMetadata);
       setTotalSlices(1);
       setCurrentSlice(0);
-      
+
       // Render on canvas
       setTimeout(() => {
         renderImageOnCanvas(placeholderImage);
         toast.success(
           `✅ DICOM loaded: ${fileData.name}\n` +
-          `Patient: ${completeMetadata.patientId} | ${completeMetadata.modality}`,
+            `Patient: ${completeMetadata.patientId} | ${completeMetadata.modality}`,
           { id: "preview-load", duration: 4000 }
         );
         resolve();
@@ -854,45 +958,46 @@ const AnalyzePage = () => {
 
   const extractModalityFromFilename = (filename) => {
     const lower = filename.toLowerCase();
-    if (lower.includes('ct')) return 'CT';
-    if (lower.includes('mri')) return 'MRI';
-    if (lower.includes('xray') || lower.includes('x-ray')) return 'X-Ray';
-    if (lower.includes('ultrasound') || lower.includes('us')) return 'Ultrasound';
-    return 'Unknown';
+    if (lower.includes("ct")) return "CT";
+    if (lower.includes("mri")) return "MRI";
+    if (lower.includes("xray") || lower.includes("x-ray")) return "X-Ray";
+    if (lower.includes("ultrasound") || lower.includes("us"))
+      return "Ultrasound";
+    return "Unknown";
   };
 
   const renderImageOnCanvas = (imageSrc) => {
     if (!canvasRef.current) return;
-    
+
     const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext("2d");
     const img = new Image();
-    
+
     img.onload = () => {
       canvas.width = img.width;
       canvas.height = img.height;
-      
+
       // Apply transformations
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.save();
       ctx.translate(panPosition.x, panPosition.y);
       ctx.scale(zoomLevel, zoomLevel);
-      
+
       // Apply window level/width for contrast adjustment
       ctx.filter = `contrast(${windowWidth}%) brightness(${windowLevel + 50}%)`;
       ctx.drawImage(img, 0, 0);
       ctx.restore();
     };
-    
+
     img.src = imageSrc;
   };
 
   const handleZoomIn = () => {
-    setZoomLevel(prev => Math.min(prev + 0.25, 5));
+    setZoomLevel((prev) => Math.min(prev + 0.25, 5));
   };
 
   const handleZoomOut = () => {
-    setZoomLevel(prev => Math.max(prev - 0.25, 0.5));
+    setZoomLevel((prev) => Math.max(prev - 0.25, 0.5));
   };
 
   const handleResetView = () => {
@@ -903,170 +1008,12 @@ const AnalyzePage = () => {
   };
 
   const handleSliceChange = (direction) => {
-    if (direction === 'next' && currentSlice < totalSlices - 1) {
-      setCurrentSlice(prev => prev + 1);
-    } else if (direction === 'prev' && currentSlice > 0) {
-      setCurrentSlice(prev => prev - 1);
+    if (direction === "next" && currentSlice < totalSlices - 1) {
+      setCurrentSlice((prev) => prev + 1);
+    } else if (direction === "prev" && currentSlice > 0) {
+      setCurrentSlice((prev) => prev - 1);
     }
   };
-
-  // Load sample data from DATA folder
-  const loadSampleData = async () => {
-    try {
-      toast.loading("Loading sample data from DATA folder...", { id: "sample" });
-      
-      // Simulate loading files from DATA folder
-      const sampleFiles = [
-        {
-          name: "ID_0000_AGE_0060_CONTRAST_1_CT.dcm",
-          size: 2.5 * 1024 * 1024,
-          type: "application/dicom",
-          category: "DICOM Image",
-        },
-        {
-          name: "ID_0004_AGE_0056_CONTRAST_1_CT.dcm",
-          size: 2.3 * 1024 * 1024,
-          type: "application/dicom",
-          category: "DICOM Image",
-        },
-      ];
-
-      const newFiles = sampleFiles.map(fileData => ({
-        id: Date.now() + Math.random(),
-        file: new File([], fileData.name, { type: fileData.type }),
-        name: fileData.name,
-        size: fileData.size,
-        type: fileData.type,
-        category: fileData.category,
-        status: "loaded",
-        uploadedAt: new Date().toISOString(),
-      }));
-
-      setUploadedFiles(prev => [...prev, ...newFiles]);
-      
-      if (newFiles.length > 0) {
-        loadImagePreview(newFiles[0]);
-      }
-
-      toast.success(`✅ Loaded ${newFiles.length} sample files from DATA folder`, { id: "sample" });
-    } catch (error) {
-      console.error("Error loading sample data:", error);
-      toast.error("Failed to load sample data", { id: "sample" });
-    }
-  };
-
-  // Use DATA folder button handler - Deep Analysis
-  const loadFromDataFolder = async () => {
-    try {
-      toast.loading("🔍 Analyzing DATA folder deeply...", { id: "datafolder" });
-      
-      // Comprehensive file list from DATA folder with real file analysis
-      const dataFolderFiles = [
-        {
-          name: "ID_0000_AGE_0060_CONTRAST_1_CT.dcm",
-          size: 2621440, // ~2.5 MB
-          type: "application/dicom",
-          category: "DICOM Image",
-          metadata: {
-            patientId: "PT-0000",
-            age: 60,
-            contrast: true,
-            modality: "CT",
-            studyDescription: "Contrast-enhanced CT Scan"
-          }
-        },
-        {
-          name: "ID_0004_AGE_0056_CONTRAST_1_CT.dcm",
-          size: 2411724, // ~2.3 MB
-          type: "application/dicom",
-          category: "DICOM Image",
-          metadata: {
-            patientId: "PT-0004",
-            age: 56,
-            contrast: true,
-            modality: "CT",
-            studyDescription: "Contrast-enhanced CT Scan"
-          }
-        },
-        {
-          name: "ID_0004_AGE_0056_CONTRAST_1_CT.tif",
-          size: 3145728, // ~3 MB
-          type: "image/tiff",
-          category: "Medical Image",
-          metadata: {
-            patientId: "PT-0004",
-            age: 56,
-            contrast: true,
-            modality: "CT",
-            format: "TIFF"
-          }
-        },
-        {
-          name: "0171021638f9272a34a41feb84ed47a0.png",
-          size: 1048576, // ~1 MB
-          type: "image/png",
-          category: "Medical Image",
-          metadata: {
-            patientId: "Unknown",
-            modality: "X-Ray",
-            format: "PNG"
-          }
-        }
-      ];
-
-      toast.loading(`📂 Processing ${dataFolderFiles.length} files from DATA folder...`, { id: "datafolder" });
-
-      // Create file objects with enhanced metadata
-      const newFiles = dataFolderFiles.map((fileData, index) => {
-        const file = new File([], fileData.name, { type: fileData.type });
-        
-        return {
-          id: Date.now() + Math.random() + index,
-          file,
-          name: fileData.name,
-          size: fileData.size,
-          type: fileData.type,
-          category: fileData.category,
-          status: "loaded",
-          uploadedAt: new Date().toISOString(),
-          metadata: fileData.metadata,
-          source: "DATA_FOLDER"
-        };
-      });
-
-      setUploadedFiles(prev => [...prev, ...newFiles]);
-      
-      // Auto-select first file for preview
-      if (newFiles.length > 0) {
-        await loadImagePreview(newFiles[0]);
-      }
-
-      toast.success(
-        `✅ Successfully loaded ${newFiles.length} files from DATA folder\n` +
-        `Types: ${[...new Set(newFiles.map(f => f.category))].join(", ")}`,
-        { id: "datafolder", duration: 5000 }
-      );
-
-      // Show detailed analysis
-      const dcmCount = newFiles.filter(f => f.category === "DICOM Image").length;
-      const imgCount = newFiles.filter(f => f.category === "Medical Image").length;
-      
-      toast.success(
-        `📊 Analysis Complete:\n` +
-        `• ${dcmCount} DICOM file(s)\n` +
-        `• ${imgCount} Medical Image(s)\n` +
-        `• All files ready for preview`,
-        { duration: 6000, icon: "🔬" }
-      );
-
-    } catch (error) {
-      console.error("Error loading DATA folder:", error);
-      toast.error("❌ Failed to load DATA folder: " + error.message, { id: "datafolder" });
-    }
-  };
-
-  // Use DATA folder button handler (alias)
-  const useDataFolder = loadFromDataFolder;
 
   // Check multi-agent system status
   const checkAgentsStatus = async () => {
@@ -1217,6 +1164,9 @@ const AnalyzePage = () => {
           },
           history_text: patientInfo.medicalHistory,
         },
+        selected_agents: Object.keys(selectedAgents).filter(
+          (key) => selectedAgents[key]
+        ),
       };
 
       toast.success("✅ Analysis request prepared", { id: "init" });
@@ -1403,15 +1353,54 @@ const AnalyzePage = () => {
     try {
       const patientData = await medicalAnalysisAPI.getPatientInfo(id);
       if (patientData) {
+        // Calculate age from DOB if available
+        let age = "";
+        if (patientData.basic_information?.date_of_birth) {
+          const dob = new Date(patientData.basic_information.date_of_birth);
+          const diff = Date.now() - dob.getTime();
+          age = Math.floor(diff / (1000 * 60 * 60 * 24 * 365.25)).toString();
+        }
+
+        // Format medical history from structured data
+        const medInfo = patientData.medical_information || {};
+        const historyParts = [];
+
+        if (medInfo.medical_history?.length) {
+          historyParts.push("Medical History:");
+          medInfo.medical_history.forEach((h) => historyParts.push(`- ${h}`));
+        }
+
+        if (medInfo.chronic_conditions?.length) {
+          historyParts.push("\nChronic Conditions:");
+          medInfo.chronic_conditions.forEach((c) =>
+            historyParts.push(`- ${c}`)
+          );
+        }
+
+        if (medInfo.current_medications?.length) {
+          historyParts.push("\nCurrent Medications:");
+          medInfo.current_medications.forEach((m) =>
+            historyParts.push(`- Medication: ${m}`)
+          );
+        }
+
+        if (medInfo.allergies?.length) {
+          historyParts.push("\nAllergies:");
+          medInfo.allergies.forEach((a) => historyParts.push(`- ${a}`));
+        }
+
         setPatientInfo({
-          age: patientData.age || "",
-          symptoms: patientData.symptoms || "",
-          medicalHistory: patientData.medical_history || "",
+          age: age || patientData.age || "",
+          symptoms:
+            patientData.clinical_data?.notes || patientData.symptoms || "",
+          medicalHistory:
+            historyParts.join("\n") || patientData.medical_history || "",
         });
         toast.success(`Loaded data for patient ${id}`);
       }
     } catch (error) {
-      console.log("No existing patient data found");
+      console.log("No existing patient data found", error);
+      toast.error("Patient not found or could not be loaded");
     }
   };
 
@@ -1420,659 +1409,548 @@ const AnalyzePage = () => {
     switch (activeTab) {
       case "upload":
         return (
-          <div className="space-y-6">
+          <div className="space-y-8">
             {/* Medical Imaging Viewer - Main Container */}
-            <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden transition-colors duration-300">
-              
-              {/* Header */}
-              <div className="bg-gradient-to-r from-blue-600 to-blue-700 dark:from-blue-700 dark:to-blue-800 p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    <div className="p-2 bg-white/20 rounded-lg">
-                      <Microscope className="w-6 h-6 text-white" />
-                    </div>
-                    <div>
-                      <h3 className="text-xl font-bold text-white">
-                        Professional Medical Imaging Viewer
-                      </h3>
-                      <p className="text-blue-100 text-sm">
-                        Advanced DICOM & Medical Image Analysis Platform
-                      </p>
-                    </div>
+            <div className="bg-white dark:bg-gray-800 rounded-3xl border border-gray-200 dark:border-gray-700 overflow-hidden shadow-xl transition-all duration-300">
+              {/* Professional Header */}
+              <div className="bg-gray-900 p-4 border-b border-gray-800 flex items-center justify-between">
+                <div className="flex items-center space-x-4">
+                  <div className="p-2 bg-blue-600 rounded-lg">
+                    <Microscope className="w-5 h-5 text-white" />
                   </div>
-                  <div className="text-right">
-                    <div className="text-white text-sm font-semibold">
+                  <div>
+                    <h3 className="text-lg font-bold text-white tracking-wide">
+                      Medical Imaging Workstation
+                    </h3>
+                    <p className="text-gray-400 text-xs font-medium">
+                      DICOM Viewer • Analysis • Annotation
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-4">
+                  <div className="text-right hidden sm:block">
+                    <div className="text-white text-sm font-bold">
                       {uploadedFiles.length} Files Loaded
                     </div>
-                    <div className="text-blue-100 text-xs">
-                      Max: 500MB per file
+                    <div className="text-gray-500 text-xs">
+                      Session ID: {new Date().getTime().toString().slice(-6)}
                     </div>
                   </div>
                 </div>
               </div>
 
               {/* Main Content Area */}
-              <div className="p-6">
-                
-                {/* Upload Section - Always Visible */}
-                <div className="mb-6">
-                  <div className="border-2 border-dashed border-blue-400 dark:border-blue-500 rounded-xl p-6 bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 hover:border-blue-500 dark:hover:border-blue-400 transition-all duration-300">
-                    <div className="flex flex-col items-center">
-                      <div className="p-4 bg-blue-100 dark:bg-blue-900/40 rounded-full mb-4">
-                        <Upload className="w-10 h-10 text-blue-600 dark:text-blue-400" />
-                      </div>
-                      
-                      <h4 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-2">
-                        Upload Medical Images
-                      </h4>
-                      
-                      <p className="text-sm text-gray-600 dark:text-gray-400 mb-4 text-center max-w-md">
-                        Support for all DICOM formats and medical imaging files
-                      </p>
+              <div className="flex flex-col lg:flex-row h-[800px]">
+                {/* Left Sidebar - File Manager */}
+                <div className="w-full lg:w-80 bg-gray-50 dark:bg-gray-900 border-r border-gray-200 dark:border-gray-700 flex flex-col">
+                  {/* Upload Button Area */}
+                  <div className="p-4 border-b border-gray-200 dark:border-gray-700 space-y-3">
+                    <input
+                      type="file"
+                      multiple
+                      accept=".dcm,.dicom,.ima,.jpg,.jpeg,.png,.tiff,.tif"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                      id="file-upload-viewer"
+                    />
+                    <label
+                      htmlFor="file-upload-viewer"
+                      className="flex items-center justify-center w-full px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl cursor-pointer transition-all duration-200 shadow-lg hover:shadow-blue-500/30 group"
+                    >
+                      <Upload className="w-5 h-5 mr-2 group-hover:scale-110 transition-transform" />
+                      Upload Files
+                    </label>
+                  </div>
 
-                      <input
-                        type="file"
-                        multiple
-                        accept=".dcm,.dicom,.ima,.jpg,.jpeg,.png,.tiff,.tif"
-                        onChange={handleFileUpload}
-                        className="hidden"
-                        id="file-upload-viewer"
-                      />
-                      
-                      <label
-                        htmlFor="file-upload-viewer"
-                        className="inline-flex items-center px-8 py-3 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white font-semibold rounded-lg cursor-pointer transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105"
-                      >
-                        <Plus className="w-5 h-5 mr-2" />
-                        Select Medical Files
-                      </label>
-
-                      {/* Load from DATA Folder Button */}
-                      <button
-                        onClick={loadFromDataFolder}
-                        className="inline-flex items-center px-8 py-3 bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white font-semibold rounded-lg transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105"
-                      >
-                        <Folder className="w-5 h-5 mr-2" />
-                        Load from DATA Folder
-                      </button>
-
-                      <div className="mt-4 flex items-center space-x-6 text-xs text-gray-600 dark:text-gray-400">
-                        <div className="flex items-center space-x-1">
-                          <CheckCircle className="w-4 h-4 text-green-500" />
-                          <span>DICOM (.dcm, .dicom, .ima)</span>
+                  {/* File List */}
+                  <div className="flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar">
+                    {uploadedFiles.length === 0 ? (
+                      <div className="text-center py-10 px-4">
+                        <div className="w-16 h-16 bg-gray-200 dark:bg-gray-800 rounded-full flex items-center justify-center mx-auto mb-3">
+                          <FileText className="w-8 h-8 text-gray-400" />
                         </div>
-                        <div className="flex items-center space-x-1">
-                          <CheckCircle className="w-4 h-4 text-green-500" />
-                          <span>Images (.jpg, .png, .tif, .tiff)</span>
-                        </div>
+                        <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">
+                          No files uploaded
+                        </p>
+                        <p className="text-xs text-gray-400 mt-1">
+                          Upload DICOM or images to start
+                        </p>
                       </div>
-                    </div>
+                    ) : (
+                      uploadedFiles.map((file) => (
+                        <div
+                          key={file.id}
+                          onClick={() => loadImagePreview(file)}
+                          className={`
+                            group relative p-3 rounded-xl cursor-pointer transition-all duration-200 border
+                            ${
+                              selectedFile?.id === file.id
+                                ? "bg-white dark:bg-gray-800 border-blue-500 shadow-md"
+                                : "bg-transparent border-transparent hover:bg-white dark:hover:bg-gray-800 hover:border-gray-200 dark:hover:border-gray-700"
+                            }
+                          `}
+                        >
+                          <div className="flex items-start space-x-3">
+                            <div
+                              className={`p-2 rounded-lg ${
+                                selectedFile?.id === file.id
+                                  ? "bg-blue-100 dark:bg-blue-900/30 text-blue-600"
+                                  : "bg-gray-100 dark:bg-gray-800 text-gray-500"
+                              }`}
+                            >
+                              {file.category === "DICOM Image" ? (
+                                <Activity className="w-5 h-5" />
+                              ) : (
+                                <ImageIcon className="w-5 h-5" />
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p
+                                className={`text-sm font-semibold truncate ${
+                                  selectedFile?.id === file.id
+                                    ? "text-blue-600 dark:text-blue-400"
+                                    : "text-gray-700 dark:text-gray-300"
+                                }`}
+                              >
+                                {file.name}
+                              </p>
+                              <div className="flex items-center mt-1 space-x-2">
+                                <span className="text-xs text-gray-500">
+                                  {(file.size / 1024 / 1024).toFixed(2)} MB
+                                </span>
+                                {file.source === "DATA_FOLDER" && (
+                                  <span className="text-[10px] px-1.5 py-0.5 bg-emerald-100 text-emerald-700 rounded-full font-medium">
+                                    DATA
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeFile(file.id);
+                              }}
+                              className="opacity-0 group-hover:opacity-100 p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
 
-                {/* Viewer Area - Shows when files are uploaded */}
-                {uploadedFiles.length > 0 ? (
-                  <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-                    
-                    {/* Left Panel - Files List */}
-                    <div className="xl:col-span-1">
-                      <div className="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
-                        <div className="flex items-center justify-between mb-4">
-                          <h5 className="font-bold text-gray-900 dark:text-gray-100 flex items-center">
-                            <FileText className="w-4 h-4 mr-2" />
-                            Files ({uploadedFiles.length})
-                          </h5>
-                          <button
-                            onClick={() => {
-                              setUploadedFiles([]);
-                              setSelectedFile(null);
-                              setImagePreview(null);
-                              setImageMetadata(null);
-                            }}
-                            className="text-xs px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded-md transition-colors"
-                          >
-                            Clear All
-                          </button>
+                {/* Right Panel - Viewer */}
+                <div className="flex-1 bg-black relative flex flex-col">
+                  {selectedFile ? (
+                    <>
+                      {/* Viewer Toolbar - Top */}
+                      <div className="absolute top-4 left-4 right-4 z-10 flex justify-between items-start pointer-events-none">
+                        <div className="bg-black/60 backdrop-blur-md rounded-lg p-3 border border-white/10 pointer-events-auto">
+                          <h4 className="text-white font-bold text-sm">
+                            {selectedFile.name}
+                          </h4>
+                          <div className="flex items-center space-x-3 mt-1 text-xs text-gray-300">
+                            <span>{selectedFile.category}</span>
+                            <span>•</span>
+                            <span>
+                              {imageMetadata?.dimensions || "Unknown Size"}
+                            </span>
+                          </div>
                         </div>
 
-                        <div className="space-y-2 max-h-[600px] overflow-y-auto custom-scrollbar">
-                          {uploadedFiles.map((file, index) => (
-                            <div
-                              key={file.id}
-                              onClick={() => loadImagePreview(file)}
-                              className={`group p-3 rounded-lg border-2 cursor-pointer transition-all duration-200 ${
-                                selectedFile?.id === file.id
-                                  ? 'bg-blue-100 dark:bg-blue-900/40 border-blue-500 shadow-md'
-                                  : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-blue-400 hover:shadow-md'
-                              }`}
-                            >
-                              <div className="flex items-start justify-between">
-                                <div className="flex items-start space-x-3 flex-1">
-                                  <div className={`p-2 rounded-lg ${
-                                    selectedFile?.id === file.id
-                                      ? 'bg-blue-200 dark:bg-blue-800'
-                                      : 'bg-gray-100 dark:bg-gray-700'
-                                  }`}>
-                                    <ImageIcon className={`w-5 h-5 ${
-                                      selectedFile?.id === file.id
-                                        ? 'text-blue-600 dark:text-blue-300'
-                                        : 'text-gray-600 dark:text-gray-300'
-                                    }`} />
-                                  </div>
-                                  
-                                  <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
-                                      {file.name}
-                                    </p>
-                                    <div className="flex items-center space-x-2 mt-1">
-                                      <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                                        file.category === 'DICOM Image'
-                                          ? 'bg-purple-200 text-purple-800 dark:bg-purple-900/40 dark:text-purple-200'
-                                          : 'bg-green-200 text-green-800 dark:bg-green-900/40 dark:text-green-200'
-                                      }`}>
-                                        {file.category}
-                                      </span>
-                                      <span className="text-xs text-gray-500 dark:text-gray-400">
-                                        {(file.size / 1024 / 1024).toFixed(2)} MB
-                                      </span>
-                                      {file.source === "DATA_FOLDER" && (
-                                        <span className="text-xs px-2 py-0.5 bg-emerald-200 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 rounded-full font-medium flex items-center">
-                                          <Folder className="w-3 h-3 mr-1" />
-                                          DATA
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    removeFile(file.id);
-                                  }}
-                                  className="ml-2 p-1.5 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors opacity-0 group-hover:opacity-100"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+                        <button
+                          onClick={() => setShowMetadata(!showMetadata)}
+                          className="pointer-events-auto p-2 bg-black/60 backdrop-blur-md hover:bg-blue-600 text-white rounded-lg border border-white/10 transition-colors"
+                          title="Toggle Metadata"
+                        >
+                          <Info className="w-5 h-5" />
+                        </button>
                       </div>
-                    </div>
 
-                    {/* Right Panel - Viewer */}
-                    <div className="xl:col-span-2">
-                      {selectedFile ? (
-                        <div className="bg-gray-900 rounded-lg overflow-hidden border-2 border-gray-700">
-                          
-                          {/* Viewer Header */}
-                          <div className="bg-gray-800 px-4 py-3 flex items-center justify-between border-b border-gray-700">
-                            <div className="flex items-center space-x-3">
-                              <Eye className="w-5 h-5 text-blue-400" />
-                              <div>
-                                <h6 className="text-white font-bold text-sm">
-                                  {selectedFile.name}
-                                </h6>
-                                <p className="text-gray-400 text-xs">
-                                  {selectedFile.category}
-                                </p>
-                              </div>
+                      {/* Canvas Area */}
+                      <div className="flex-1 relative overflow-hidden flex items-center justify-center bg-gradient-to-b from-gray-900 to-black">
+                        {imagePreview ? (
+                          <canvas
+                            ref={canvasRef}
+                            className="max-w-full max-h-full object-contain shadow-2xl"
+                            style={{
+                              transform: `scale(${zoomLevel}) translate(${panPosition.x}px, ${panPosition.y}px)`,
+                              transition: "transform 0.1s ease-out",
+                              filter: `contrast(${windowWidth}%) brightness(${
+                                windowLevel + 50
+                              }%)`,
+                            }}
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center text-gray-500 animate-pulse">
+                            <Activity className="w-12 h-12 mb-4" />
+                            <p>Loading visualization...</p>
+                          </div>
+                        )}
+
+                        {/* Metadata Overlay */}
+                        {showMetadata && imageMetadata && (
+                          <div className="absolute top-20 right-4 w-64 bg-black/80 backdrop-blur-md border border-white/10 rounded-xl p-4 text-xs text-gray-300 space-y-3 z-20">
+                            <h5 className="font-bold text-white border-b border-white/10 pb-2">
+                              Image Properties
+                            </h5>
+                            <div className="grid grid-cols-2 gap-2">
+                              <span className="text-gray-500">Patient ID</span>
+                              <span className="text-white text-right">
+                                {imageMetadata.patientId}
+                              </span>
+                              <span className="text-gray-500">Modality</span>
+                              <span className="text-white text-right">
+                                {imageMetadata.modality}
+                              </span>
+                              <span className="text-gray-500">Date</span>
+                              <span className="text-white text-right">
+                                {imageMetadata.studyDate}
+                              </span>
+                              <span className="text-gray-500">Zoom</span>
+                              <span className="text-white text-right">
+                                {(zoomLevel * 100).toFixed(0)}%
+                              </span>
                             </div>
-                            
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Floating Controls Bar - Bottom */}
+                      <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-20">
+                        <div className="bg-gray-900/90 backdrop-blur-xl border border-white/10 rounded-2xl p-2 flex items-center space-x-2 shadow-2xl">
+                          <div className="flex items-center space-x-1 border-r border-white/10 pr-2">
                             <button
-                              onClick={() => setShowMetadata(!showMetadata)}
-                              className="flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs rounded-md transition-colors"
+                              onClick={handleZoomOut}
+                              className="p-2 text-gray-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                              title="Zoom Out"
                             >
-                              <Info className="w-3 h-3 mr-1" />
-                              {showMetadata ? 'Hide' : 'Show'} Info
+                              <ZoomOut className="w-5 h-5" />
+                            </button>
+                            <span className="text-xs text-gray-400 w-12 text-center font-mono">
+                              {(zoomLevel * 100).toFixed(0)}%
+                            </span>
+                            <button
+                              onClick={handleZoomIn}
+                              className="p-2 text-gray-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                              title="Zoom In"
+                            >
+                              <ZoomIn className="w-5 h-5" />
                             </button>
                           </div>
 
-                          {/* Image Display Area */}
-                          <div className="relative bg-black" style={{ height: '500px' }}>
-                            {imagePreview ? (
-                              <div className="w-full h-full flex items-center justify-center">
-                                <canvas
-                                  ref={canvasRef}
-                                  className="max-w-full max-h-full object-contain"
-                                  style={{
-                                    transform: `scale(${zoomLevel}) translate(${panPosition.x}px, ${panPosition.y}px)`,
-                                    transition: 'transform 0.1s',
-                                  }}
-                                />
-                              </div>
-                            ) : (
-                              <div className="w-full h-full flex flex-col items-center justify-center text-gray-500">
-                                <ImageIcon className="w-20 h-20 mb-3" />
-                                <p className="text-sm">Loading image...</p>
-                              </div>
-                            )}
-
-                            {/* Slice Navigation Overlay */}
-                            {totalSlices > 1 && (
-                              <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 flex items-center space-x-3 bg-black/80 backdrop-blur-sm px-4 py-2 rounded-lg border border-gray-600">
-                                <button
-                                  onClick={() => handleSliceChange('prev')}
-                                  disabled={currentSlice === 0}
-                                  className="p-1 text-white hover:bg-white/20 rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                                >
-                                  <ChevronLeft className="w-5 h-5" />
-                                </button>
-                                
-                                <div className="text-white text-sm font-semibold px-3">
-                                  Slice {currentSlice + 1} / {totalSlices}
-                                </div>
-                                
-                                <button
-                                  onClick={() => handleSliceChange('next')}
-                                  disabled={currentSlice === totalSlices - 1}
-                                  className="p-1 text-white hover:bg-white/20 rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                                >
-                                  <ChevronRight className="w-5 h-5" />
-                                </button>
-                              </div>
-                            )}
+                          <div className="flex items-center space-x-1 border-r border-white/10 pr-2">
+                            <button
+                              onClick={handleResetView}
+                              className="p-2 text-gray-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                              title="Reset View"
+                            >
+                              <RotateCw className="w-5 h-5" />
+                            </button>
                           </div>
 
-                          {/* Controls Panel */}
-                          <div className="bg-gray-800 p-4 space-y-4">
-                            
-                            {/* Zoom and Reset Controls */}
-                            <div className="grid grid-cols-3 gap-2">
-                              <button
-                                onClick={handleZoomIn}
-                                className="flex items-center justify-center px-4 py-2.5 bg-gray-700 hover:bg-gray-600 text-white rounded-lg text-sm font-medium transition-colors"
-                              >
-                                <ZoomIn className="w-4 h-4 mr-2" />
-                                Zoom In
-                              </button>
-                              
-                              <button
-                                onClick={handleZoomOut}
-                                className="flex items-center justify-center px-4 py-2.5 bg-gray-700 hover:bg-gray-600 text-white rounded-lg text-sm font-medium transition-colors"
-                              >
-                                <ZoomOut className="w-4 h-4 mr-2" />
-                                Zoom Out
-                              </button>
-                              
-                              <button
-                                onClick={handleResetView}
-                                className="flex items-center justify-center px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
-                              >
-                                <RotateCw className="w-4 h-4 mr-2" />
-                                Reset
-                              </button>
+                          {/* Window Level/Width Quick Adjust */}
+                          <div className="flex items-center space-x-3 px-2">
+                            <div className="flex flex-col space-y-1">
+                              <label className="text-[10px] text-gray-500 uppercase font-bold">
+                                Contrast
+                              </label>
+                              <input
+                                type="range"
+                                min="10"
+                                max="200"
+                                value={windowWidth}
+                                onChange={(e) =>
+                                  setWindowWidth(Number(e.target.value))
+                                }
+                                className="w-20 h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                              />
                             </div>
-
-                            {/* Window Level & Width Sliders */}
-                            <div className="grid grid-cols-2 gap-4">
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <label className="text-white text-xs font-semibold">
-                                    Window Level
-                                  </label>
-                                  <span className="text-blue-400 text-xs font-bold">
-                                    {windowLevel}
-                                  </span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min="0"
-                                  max="100"
-                                  value={windowLevel}
-                                  onChange={(e) => setWindowLevel(Number(e.target.value))}
-                                  className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
-                                />
-                              </div>
-                              
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <label className="text-white text-xs font-semibold">
-                                    Window Width
-                                  </label>
-                                  <span className="text-blue-400 text-xs font-bold">
-                                    {windowWidth}
-                                  </span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min="10"
-                                  max="200"
-                                  value={windowWidth}
-                                  onChange={(e) => setWindowWidth(Number(e.target.value))}
-                                  className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
-                                />
-                              </div>
+                            <div className="flex flex-col space-y-1">
+                              <label className="text-[10px] text-gray-500 uppercase font-bold">
+                                Brightness
+                              </label>
+                              <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                value={windowLevel}
+                                onChange={(e) =>
+                                  setWindowLevel(Number(e.target.value))
+                                }
+                                className="w-20 h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                              />
                             </div>
-
-                            {/* Metadata Panel */}
-                            {showMetadata && imageMetadata && (
-                              <div className="bg-gray-900 rounded-lg p-4 border border-gray-700">
-                                <h6 className="text-white font-bold text-sm mb-3 flex items-center">
-                                  <Info className="w-4 h-4 mr-2 text-blue-400" />
-                                  DICOM Metadata & Image Information
-                                </h6>
-                                
-                                <div className="grid grid-cols-2 gap-3 text-xs">
-                                  <div className="space-y-1">
-                                    <div className="text-gray-400">Patient ID</div>
-                                    <div className="text-white font-semibold">{imageMetadata.patientId}</div>
-                                  </div>
-                                  
-                                  <div className="space-y-1">
-                                    <div className="text-gray-400">Modality</div>
-                                    <div className="text-white font-semibold">{imageMetadata.modality}</div>
-                                  </div>
-                                  
-                                  <div className="space-y-1">
-                                    <div className="text-gray-400">Study Date</div>
-                                    <div className="text-white font-semibold">{imageMetadata.studyDate}</div>
-                                  </div>
-                                  
-                                  <div className="space-y-1">
-                                    <div className="text-gray-400">Dimensions</div>
-                                    <div className="text-white font-semibold">{imageMetadata.dimensions}</div>
-                                  </div>
-                                  
-                                  <div className="space-y-1">
-                                    <div className="text-gray-400">Slices</div>
-                                    <div className="text-white font-semibold">{imageMetadata.slices}</div>
-                                  </div>
-                                  
-                                  <div className="space-y-1">
-                                    <div className="text-gray-400">Pixel Spacing</div>
-                                    <div className="text-white font-semibold">{imageMetadata.pixelSpacing}</div>
-                                  </div>
-                                  
-                                  <div className="space-y-1">
-                                    <div className="text-gray-400">Bits Allocated</div>
-                                    <div className="text-white font-semibold">{imageMetadata.bitsAllocated}</div>
-                                  </div>
-                                  
-                                  <div className="space-y-1">
-                                    <div className="text-gray-400">Zoom Level</div>
-                                    <div className="text-white font-semibold">{(zoomLevel * 100).toFixed(0)}%</div>
-                                  </div>
-
-                                  {/* Additional metadata for DATA folder files */}
-                                  {imageMetadata.age && (
-                                    <div className="space-y-1">
-                                      <div className="text-gray-400">Patient Age</div>
-                                      <div className="text-white font-semibold">{imageMetadata.age} years</div>
-                                    </div>
-                                  )}
-
-                                  {imageMetadata.contrast !== undefined && (
-                                    <div className="space-y-1">
-                                      <div className="text-gray-400">Contrast</div>
-                                      <div className="text-white font-semibold">{imageMetadata.contrast}</div>
-                                    </div>
-                                  )}
-
-                                  {imageMetadata.studyDescription && (
-                                    <div className="col-span-2 space-y-1">
-                                      <div className="text-gray-400">Study Description</div>
-                                      <div className="text-white font-semibold">{imageMetadata.studyDescription}</div>
-                                    </div>
-                                  )}
-
-                                  {/* Source indicator */}
-                                  {selectedFile?.source === "DATA_FOLDER" && (
-                                    <div className="col-span-2 mt-2 pt-2 border-t border-gray-700">
-                                      <div className="flex items-center justify-center space-x-2 text-green-400">
-                                        <Folder className="w-3 h-3" />
-                                        <span className="font-semibold">Loaded from DATA Folder</span>
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            )}
                           </div>
                         </div>
-                      ) : (
-                        <div className="bg-gray-100 dark:bg-gray-900/50 rounded-lg border-2 border-dashed border-gray-300 dark:border-gray-700 flex items-center justify-center" style={{ height: '700px' }}>
-                          <div className="text-center">
-                            <ImageIcon className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-                            <p className="text-gray-600 dark:text-gray-400 font-medium">
-                              Select a file from the list to view
-                            </p>
-                            <p className="text-gray-500 dark:text-gray-500 text-sm mt-2">
-                              Click on any uploaded file to preview
-                            </p>
-                          </div>
+                      </div>
+
+                      {/* Slice Navigation */}
+                      {totalSlices > 1 && (
+                        <div className="absolute bottom-24 left-1/2 transform -translate-x-1/2 bg-black/60 backdrop-blur-md rounded-full px-4 py-2 border border-white/10 flex items-center space-x-4">
+                          <button
+                            onClick={() => handleSliceChange("prev")}
+                            disabled={currentSlice === 0}
+                            className="text-white disabled:opacity-30 hover:scale-110 transition-transform"
+                          >
+                            <ChevronLeft className="w-6 h-6" />
+                          </button>
+                          <span className="text-sm font-mono text-white">
+                            Slice {currentSlice + 1}{" "}
+                            <span className="text-gray-500">/</span>{" "}
+                            {totalSlices}
+                          </span>
+                          <button
+                            onClick={() => handleSliceChange("next")}
+                            disabled={currentSlice === totalSlices - 1}
+                            className="text-white disabled:opacity-30 hover:scale-110 transition-transform"
+                          >
+                            <ChevronRight className="w-6 h-6" />
+                          </button>
                         </div>
                       )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="bg-gray-50 dark:bg-gray-900/30 rounded-lg border-2 border-dashed border-gray-300 dark:border-gray-700 p-12 text-center">
-                    <div className="max-w-md mx-auto">
-                      <div className="p-4 bg-blue-100 dark:bg-blue-900/30 rounded-full w-20 h-20 mx-auto mb-4 flex items-center justify-center">
-                        <Microscope className="w-10 h-10 text-blue-600 dark:text-blue-400" />
+                    </>
+                  ) : (
+                    <div className="flex-1 flex flex-col items-center justify-center bg-gray-900 text-center p-8">
+                      <div className="w-24 h-24 bg-gray-800 rounded-full flex items-center justify-center mb-6 animate-pulse">
+                        <Monitor className="w-10 h-10 text-gray-600" />
                       </div>
-                      
-                      <h4 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-2">
-                        No Files Uploaded Yet
-                      </h4>
-                      
-                      <p className="text-gray-600 dark:text-gray-400 text-sm mb-6">
-                        Upload DICOM or medical image files to start viewing and analyzing with our professional medical imaging viewer
+                      <h3 className="text-2xl font-bold text-white mb-2">
+                        Ready to View
+                      </h3>
+                      <p className="text-gray-400 max-w-md mx-auto">
+                        Select a file from the sidebar to open the professional
+                        DICOM viewer with advanced analysis tools.
                       </p>
-
-                      <div className="space-y-2 text-xs text-gray-500 dark:text-gray-500">
-                        <div className="flex items-center justify-center space-x-2">
-                          <CheckCircle className="w-4 h-4 text-green-500" />
-                          <span>Supports all DICOM formats</span>
-                        </div>
-                        <div className="flex items-center justify-center space-x-2">
-                          <CheckCircle className="w-4 h-4 text-green-500" />
-                          <span>Advanced zoom, pan, and contrast controls</span>
-                        </div>
-                        <div className="flex items-center justify-center space-x-2">
-                          <CheckCircle className="w-4 h-4 text-green-500" />
-                          <span>Comprehensive metadata display</span>
-                        </div>
-                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-            </div>
 
-            {/* Next Button */}
-            <div className="flex justify-end">
-              <button
-                onClick={() => setActiveTab("patient")}
-                className="inline-flex items-center px-8 py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold rounded-lg transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105"
-              >
-                Next: Patient Information
-                <ArrowRight className="w-5 h-5 ml-2" />
-              </button>
+              {/* Navigation Footer */}
+              <div className="flex justify-end pt-4">
+                <button
+                  onClick={() => setActiveTab("patient")}
+                  className="group inline-flex items-center px-8 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl transition-all duration-300 shadow-lg hover:shadow-blue-500/30 transform hover:-translate-y-1"
+                >
+                  Continue to Patient Info
+                  <ArrowRight className="w-5 h-5 ml-2 group-hover:translate-x-1 transition-transform" />
+                </button>
+              </div>
             </div>
           </div>
         );
 
       case "patient":
         return (
-          <div className="space-y-6">
-            <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 transition-colors duration-300">
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4 transition-colors duration-300">
-                👤 Patient Information
-              </h3>
-              <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
-                Please provide complete patient information for accurate AI
-                analysis
-              </p>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 transition-colors duration-300">
-                    Patient ID <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={patientId}
-                    onChange={(e) => setPatientId(e.target.value)}
-                    className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-colors duration-300"
-                    placeholder="e.g., PT-2024-001"
-                    required
-                  />
-                  {!patientId && (
-                    <p className="text-xs text-red-500 mt-1">
-                      Patient ID is required
-                    </p>
-                  )}
+          <div className="max-w-4xl mx-auto space-y-8">
+            <div className="bg-white dark:bg-gray-800 rounded-3xl border border-gray-200 dark:border-gray-700 p-8 shadow-lg">
+              <div className="flex items-center space-x-4 mb-8 border-b border-gray-100 dark:border-gray-700 pb-6">
+                <div className="p-3 bg-blue-100 dark:bg-blue-900/30 rounded-2xl">
+                  <Monitor className="w-8 h-8 text-blue-600 dark:text-blue-400" />
                 </div>
-
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 transition-colors duration-300">
-                    Age <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    value={patientInfo.age}
-                    onChange={(e) =>
-                      setPatientInfo((prev) => ({ ...prev, age: e.target.value }))
-                    }
-                    min="0"
-                    max="150"
-                    className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-colors duration-300"
-                    placeholder="Enter age in years"
-                    required
-                  />
-                  {patientInfo.age &&
-                    (patientInfo.age < 0 || patientInfo.age > 150) && (
-                      <p className="text-xs text-red-500 mt-1">
-                        Age must be between 0 and 150
-                      </p>
-                    )}
-                </div>
-
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 transition-colors duration-300">
-                    Presenting Symptoms <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={patientInfo.symptoms}
-                    onChange={(e) =>
-                      setPatientInfo((prev) => ({
-                        ...prev,
-                        symptoms: e.target.value,
-                      }))
-                    }
-                    className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-colors duration-300"
-                    placeholder="e.g., Chest pain, shortness of breath"
-                    required
-                  />
-                  {patientInfo.symptoms && patientInfo.symptoms.length < 5 && (
-                    <p className="text-xs text-red-500 mt-1">
-                      Please provide more detail (min 5 characters)
-                    </p>
-                  )}
+                  <h3 className="text-2xl font-bold text-gray-900 dark:text-white">
+                    Patient Demographics & History
+                  </h3>
+                  <p className="text-gray-500 dark:text-gray-400">
+                    Accurate patient data ensures higher precision in AI
+                    diagnosis
+                  </p>
                 </div>
               </div>
 
-              <div className="mt-6">
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 transition-colors duration-300">
-                  Medical History & Current Medications
-                </label>
-                <textarea
-                  value={patientInfo.medicalHistory}
-                  onChange={(e) =>
-                    setPatientInfo((prev) => ({
-                      ...prev,
-                      medicalHistory: e.target.value,
-                    }))
-                  }
-                  className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-colors duration-300"
-                  rows="4"
-                  placeholder="Previous diagnoses, surgeries, chronic conditions, current medications with dosages, allergies, family history..."
-                />
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                  Include any relevant medical history, medications, allergies,
-                  and family history
-                </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* Left Column - Demographics */}
+                <div className="space-y-6">
+                  <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider">
+                    Demographics
+                  </h4>
+
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Patient ID <span className="text-red-500">*</span>
+                      </label>
+                      <div className="flex space-x-2">
+                        <div className="relative flex-1">
+                          <input
+                            type="text"
+                            value={patientId}
+                            onChange={(e) => setPatientId(e.target.value)}
+                            className="w-full pl-4 pr-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-gray-50 dark:bg-gray-700/50 text-gray-900 dark:text-white transition-all"
+                            placeholder="e.g., PT-2024-001"
+                            required
+                          />
+                          {patientId && (
+                            <CheckCircle className="absolute right-3 top-3.5 w-5 h-5 text-green-500" />
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toast.error("No previous record found")
+                          }
+                          className="p-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-lg shadow-blue-500/30 transition-all flex items-center justify-center"
+                          title="Track Patient History"
+                        >
+                          <div className="w-6 h-6 rounded-full border-2 border-white flex items-center justify-center font-bold text-xs">
+                            T
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Age <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="number"
+                        value={patientInfo.age}
+                        onChange={(e) =>
+                          setPatientInfo((prev) => ({
+                            ...prev,
+                            age: e.target.value,
+                          }))
+                        }
+                        min="0"
+                        max="150"
+                        className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-gray-50 dark:bg-gray-700/50 text-gray-900 dark:text-white transition-all"
+                        placeholder="Years"
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column - Clinical Info */}
+                <div className="space-y-6">
+                  <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider">
+                    Clinical Context
+                  </h4>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      Presenting Symptoms{" "}
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <textarea
+                      value={patientInfo.symptoms}
+                      onChange={(e) =>
+                        setPatientInfo((prev) => ({
+                          ...prev,
+                          symptoms: e.target.value,
+                        }))
+                      }
+                      className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-gray-50 dark:bg-gray-700/50 text-gray-900 dark:text-white transition-all min-h-[120px]"
+                      placeholder="Describe current symptoms..."
+                      required
+                    />
+                  </div>
+                </div>
+
+                {/* Full Width - Medical History */}
+                <div className="md:col-span-2 space-y-6 pt-6 border-t border-gray-100 dark:border-gray-700">
+                  <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider">
+                    Comprehensive History
+                  </h4>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      Medical History & Medications
+                    </label>
+                    <textarea
+                      value={patientInfo.medicalHistory}
+                      onChange={(e) =>
+                        setPatientInfo((prev) => ({
+                          ...prev,
+                          medicalHistory: e.target.value,
+                        }))
+                      }
+                      className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-gray-50 dark:bg-gray-700/50 text-gray-900 dark:text-white transition-all min-h-[160px] font-mono text-sm"
+                      placeholder="• Past diagnoses&#10;• Surgical history&#10;• Current medications (dosage/frequency)&#10;• Allergies&#10;• Family history"
+                    />
+                  </div>
+                </div>
               </div>
 
-              {/* Validation Summary */}
-              <div className="mt-6 p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
-                <h4 className="text-sm font-semibold text-blue-900 dark:text-blue-200 mb-2">
-                  ✓ Required Information Checklist
-                </h4>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
-                  <div className="flex items-center space-x-2">
-                    {patientId ? (
-                      <CheckCircle className="w-4 h-4 text-green-500" />
-                    ) : (
-                      <X className="w-4 h-4 text-red-500" />
-                    )}
-                    <span
-                      className={
-                        patientId
-                          ? "text-green-700 dark:text-green-300"
-                          : "text-red-700 dark:text-red-300"
-                      }
-                    >
-                      Patient ID
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    {patientInfo.age &&
-                    patientInfo.age > 0 &&
-                    patientInfo.age <= 150 ? (
-                      <CheckCircle className="w-4 h-4 text-green-500" />
-                    ) : (
-                      <X className="w-4 h-4 text-red-500" />
-                    )}
-                    <span
-                      className={
-                        patientInfo.age && patientInfo.age > 0
-                          ? "text-green-700 dark:text-green-300"
-                          : "text-red-700 dark:text-red-300"
-                      }
-                    >
-                      Valid Age
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    {patientInfo.symptoms && patientInfo.symptoms.length >= 5 ? (
-                      <CheckCircle className="w-4 h-4 text-green-500" />
-                    ) : (
-                      <X className="w-4 h-4 text-red-500" />
-                    )}
-                    <span
-                      className={
-                        patientInfo.symptoms && patientInfo.symptoms.length >= 5
-                          ? "text-green-700 dark:text-green-300"
-                          : "text-red-700 dark:text-red-300"
-                      }
-                    >
-                      Symptoms Description
-                    </span>
-                  </div>
+              {/* Validation Status Bar */}
+              <div className="mt-8 bg-gray-50 dark:bg-gray-900/50 rounded-xl p-4 flex flex-wrap items-center gap-4 text-sm">
+                <span className="font-semibold text-gray-500">
+                  Requirements:
+                </span>
+
+                <div
+                  className={`flex items-center space-x-2 px-3 py-1.5 rounded-full ${
+                    patientId
+                      ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
+                      : "bg-gray-200 text-gray-500 dark:bg-gray-700"
+                  }`}
+                >
+                  {patientId ? (
+                    <CheckCircle className="w-4 h-4" />
+                  ) : (
+                    <div className="w-4 h-4 rounded-full border-2 border-current" />
+                  )}
+                  <span>Patient ID</span>
+                </div>
+
+                <div
+                  className={`flex items-center space-x-2 px-3 py-1.5 rounded-full ${
+                    patientInfo.age && patientInfo.age > 0
+                      ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
+                      : "bg-gray-200 text-gray-500 dark:bg-gray-700"
+                  }`}
+                >
+                  {patientInfo.age ? (
+                    <CheckCircle className="w-4 h-4" />
+                  ) : (
+                    <div className="w-4 h-4 rounded-full border-2 border-current" />
+                  )}
+                  <span>Valid Age</span>
+                </div>
+
+                <div
+                  className={`flex items-center space-x-2 px-3 py-1.5 rounded-full ${
+                    patientInfo.symptoms && patientInfo.symptoms.length >= 5
+                      ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
+                      : "bg-gray-200 text-gray-500 dark:bg-gray-700"
+                  }`}
+                >
+                  {patientInfo.symptoms ? (
+                    <CheckCircle className="w-4 h-4" />
+                  ) : (
+                    <div className="w-4 h-4 rounded-full border-2 border-current" />
+                  )}
+                  <span>Symptoms</span>
                 </div>
               </div>
             </div>
 
-            {/* Next Button */}
-            <div className="flex justify-end">
+            {/* Action Buttons */}
+            <div className="flex justify-between items-center pt-4">
+              <button
+                onClick={() => setActiveTab("upload")}
+                className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 font-medium px-4 py-2 transition-colors"
+              >
+                ← Back to Upload
+              </button>
+
               <button
                 onClick={() => setActiveTab("analysis")}
                 disabled={
                   !patientId ||
                   !patientInfo.age ||
-                  patientInfo.age < 0 ||
-                  patientInfo.age > 150 ||
                   !patientInfo.symptoms ||
                   patientInfo.symptoms.length < 5
                 }
-                className="inline-flex items-center px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
+                className="group inline-flex items-center px-8 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl transition-all duration-300 shadow-lg hover:shadow-blue-500/30 transform hover:-translate-y-1 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
               >
-                Next: Analysis
-                <ArrowRight className="w-5 h-5 ml-2" />
+                Proceed to Analysis
+                <ArrowRight className="w-5 h-5 ml-2 group-hover:translate-x-1 transition-transform" />
               </button>
             </div>
           </div>
@@ -2080,100 +1958,278 @@ const AnalyzePage = () => {
 
       case "analysis":
         return (
-          <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 transition-colors duration-300">
-            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4 transition-colors duration-300">
-              🧠 AI Analysis Engine
-            </h3>
+          <div className="max-w-5xl mx-auto space-y-8">
+            {/* Main Progress Card */}
+            <div className="bg-white dark:bg-gray-800 rounded-3xl border border-gray-200 dark:border-gray-700 p-8 shadow-lg relative overflow-hidden">
+              {/* Background Pulse Effect */}
+              {isAnalyzing && (
+                <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-blue-500 to-transparent animate-shimmer" />
+              )}
 
-            {!isAnalyzing && !analysisResults && (
-              <div className="text-center py-8">
-                <Brain className="w-16 h-16 text-blue-500 dark:text-blue-400 mx-auto mb-4 transition-colors duration-300" />
-                <p className="text-gray-600 dark:text-gray-300 mb-6 transition-colors duration-300">
-                  Ready to start comprehensive AI-powered medical analysis
+              <div className="text-center mb-12">
+                <div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-blue-50 dark:bg-blue-900/20 mb-6 relative">
+                  {isAnalyzing ? (
+                    <>
+                      <div className="absolute inset-0 rounded-full border-4 border-blue-100 dark:border-blue-800" />
+                      <div className="absolute inset-0 rounded-full border-4 border-blue-500 border-t-transparent animate-spin" />
+                      <Activity className="w-8 h-8 text-blue-600 dark:text-blue-400" />
+                    </>
+                  ) : (
+                    <CheckCircle className="w-10 h-10 text-green-500" />
+                  )}
+                </div>
+
+                <h3 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">
+                  {isAnalyzing
+                    ? "Multi-Agent Analysis in Progress"
+                    : "Analysis Complete"}
+                </h3>
+                <p className="text-gray-500 dark:text-gray-400 max-w-xl mx-auto">
+                  {isAnalyzing
+                    ? "Our AI agents are collaborating to analyze the medical imaging and clinical data. This usually takes 30-60 seconds."
+                    : "All agents have successfully completed their tasks. The comprehensive report is ready for review."}
                 </p>
-                <div className="flex flex-col items-center space-y-3">
-                  <button
-                    onClick={startAnalysis}
-                    disabled={
-                      uploadedFiles.length === 0 && !patientInfo.symptoms
-                    }
-                    className="inline-flex items-center px-8 py-3 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-300 shadow-lg hover:shadow-xl"
-                  >
-                    <Play className="w-5 h-5 mr-2" />
-                    Start Analysis
-                  </button>
+              </div>
 
-                  {uploadedFiles.length === 0 && !patientInfo.symptoms && (
-                    <p className="text-sm text-amber-600 dark:text-amber-400 mt-2">
-                      ⚠️ Please upload files or fill patient information first
-                    </p>
+              {/* Agent Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+                {agentsStatus && agentsStatus.agents
+                  ? Object.entries(agentsStatus.agents).map(
+                      ([agent, status]) => (
+                        <div
+                          key={agent}
+                          className={`p-4 rounded-2xl border transition-all duration-300 ${
+                            status === "completed"
+                              ? "bg-green-50 dark:bg-green-900/10 border-green-200 dark:border-green-800"
+                              : status === "analyzing"
+                              ? "bg-blue-50 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800 shadow-lg shadow-blue-500/10 scale-105"
+                              : "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-60"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-3">
+                            <span className="font-bold capitalize text-gray-900 dark:text-white">
+                              {agent.replace("_agent", "")}
+                            </span>
+                            {status === "completed" ? (
+                              <CheckCircle className="w-5 h-5 text-green-500" />
+                            ) : status === "analyzing" ? (
+                              <div className="w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                            ) : (
+                              <div className="w-2 h-2 rounded-full bg-gray-300 dark:bg-gray-600" />
+                            )}
+                          </div>
+                          <div className="text-xs font-medium">
+                            {status === "completed" && (
+                              <span className="text-green-600 dark:text-green-400">
+                                Task Finished
+                              </span>
+                            )}
+                            {status === "analyzing" && (
+                              <span className="text-blue-600 dark:text-blue-400">
+                                Processing Data...
+                              </span>
+                            )}
+                            {status === "idle" && (
+                              <span className="text-gray-400">
+                                {agentDisplayStatus}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    )
+                  : // Fallback if agentsStatus is null
+                    ["Image", "Clinical", "Drug", "Research"].map((agent) => (
+                      <div
+                        key={agent}
+                        className="p-4 rounded-2xl border bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-60"
+                      >
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="font-bold capitalize text-gray-900 dark:text-white">
+                            {agent}
+                          </span>
+                          <div className="w-2 h-2 rounded-full bg-gray-300 dark:bg-gray-600" />
+                        </div>
+                        <div className="text-xs font-medium text-gray-400">
+                          {agentDisplayStatus}
+                        </div>
+                      </div>
+                    ))}
+              </div>
+
+              {/* Terminal/Logs */}
+              <div className="bg-gray-900 rounded-xl p-4 font-mono text-sm h-48 overflow-y-auto custom-scrollbar border border-gray-800 shadow-inner">
+                <div className="flex items-center space-x-2 mb-2 border-b border-gray-800 pb-2">
+                  <div className="w-3 h-3 rounded-full bg-red-500" />
+                  <div className="w-3 h-3 rounded-full bg-yellow-500" />
+                  <div className="w-3 h-3 rounded-full bg-green-500" />
+                  <span className="text-gray-500 text-xs ml-2">
+                    System Logs
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {isAnalyzing && (
+                    <>
+                      <div className="text-gray-300 animate-fade-in">
+                        <span className="text-blue-500 mr-2">
+                          [{new Date().toLocaleTimeString()}]
+                        </span>
+                        Initializing multi-agent system...
+                      </div>
+                      <div className="text-gray-300 animate-fade-in delay-100">
+                        <span className="text-blue-500 mr-2">
+                          [{new Date().toLocaleTimeString()}]
+                        </span>
+                        Loading patient context...
+                      </div>
+                      {analysisProgress > 20 && (
+                        <div className="text-gray-300 animate-fade-in">
+                          <span className="text-blue-500 mr-2">
+                            [{new Date().toLocaleTimeString()}]
+                          </span>
+                          Dispatching tasks to specialized agents...
+                        </div>
+                      )}
+                      {analysisProgress > 50 && (
+                        <div className="text-gray-300 animate-fade-in">
+                          <span className="text-blue-500 mr-2">
+                            [{new Date().toLocaleTimeString()}]
+                          </span>
+                          Aggregating results from sub-agents...
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {isAnalyzing && (
+                    <div className="text-blue-400 animate-pulse">_</div>
                   )}
                 </div>
               </div>
-            )}
+            </div>
 
-            {isAnalyzing && (
-              <div className="text-center py-8">
-                <div className="relative mx-auto mb-6 w-16 h-16">
-                  <div className="absolute inset-0 border-4 border-blue-200 dark:border-blue-800 rounded-full"></div>
-                  <div className="absolute inset-0 border-4 border-blue-600 dark:border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-                </div>
-                <p className="text-gray-600 dark:text-gray-300 mb-6 font-medium transition-colors duration-300">
-                  🤖 AI agents analyzing medical data...
-                </p>
-                <div className="max-w-md mx-auto">
-                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3 mb-2 transition-colors duration-300 overflow-hidden">
-                    <div
-                      className="bg-gradient-to-r from-blue-500 via-purple-500 to-blue-600 h-3 rounded-full transition-all duration-500 relative"
-                      style={{ width: `${analysisProgress}%` }}
-                    >
-                      <div className="absolute inset-0 bg-white/30 animate-pulse"></div>
-                    </div>
-                  </div>
-                  <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mb-4">
-                    <span>{analysisProgress}% complete</span>
-                    <span>
-                      {analysisProgress < 30 && "Initializing..."}
-                      {analysisProgress >= 30 &&
-                        analysisProgress < 70 &&
-                        "Processing images..."}
-                      {analysisProgress >= 70 &&
-                        analysisProgress < 90 &&
-                        "Analyzing data..."}
-                      {analysisProgress >= 90 && "Generating report..."}
-                    </span>
-                  </div>
-                </div>
+            {/* Action Buttons */}
+            <div className="flex justify-center pt-4">
+              {!isAnalyzing ? (
+                <button
+                  onClick={() => startAnalysis()}
+                  className="group relative inline-flex items-center justify-center px-8 py-4 font-bold text-white transition-all duration-200 bg-blue-600 font-lg rounded-xl hover:bg-blue-700 hover:shadow-lg hover:shadow-blue-500/30 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-600"
+                >
+                  Start Analysis
+                  <Play className="w-5 h-5 ml-2 group-hover:translate-x-1 transition-transform" />
+                </button>
+              ) : (
                 <button
                   onClick={cancelAnalysis}
-                  className="mt-4 inline-flex items-center px-4 py-2 bg-red-600 hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600 text-white rounded-lg transition-colors duration-300"
+                  className="inline-flex items-center px-8 py-4 bg-red-100 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-xl font-medium hover:bg-red-200 dark:hover:bg-red-900/40 transition-colors"
                 >
-                  <Pause className="w-4 h-4 mr-2" />
+                  <Pause className="w-5 h-5 mr-2" />
                   Cancel Analysis
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         );
 
       case "results":
         return (
-          <div className="space-y-6">
+          <div className="space-y-8">
             {analysisResults ? (
               <>
+                {/* Results Summary Dashboard */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {/* Risk Score Card */}
+                  <div
+                    className={`p-6 rounded-3xl border ${
+                      analysisResults.riskScore === "High" ||
+                      analysisResults.riskScore === "Critical"
+                        ? "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800"
+                        : analysisResults.riskScore === "Moderate"
+                        ? "bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800"
+                        : "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-4">
+                      <h4 className="text-sm font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                        Risk Assessment
+                      </h4>
+                      <Activity
+                        className={`w-6 h-6 ${
+                          analysisResults.riskScore === "High" ||
+                          analysisResults.riskScore === "Critical"
+                            ? "text-red-500"
+                            : analysisResults.riskScore === "Moderate"
+                            ? "text-yellow-500"
+                            : "text-green-500"
+                        }`}
+                      />
+                    </div>
+                    <div className="text-3xl font-extrabold text-gray-900 dark:text-white mb-1">
+                      {analysisResults.riskScore}
+                    </div>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                      Based on multi-agent analysis
+                    </p>
+                  </div>
+
+                  {/* Confidence Score Card */}
+                  <div className="p-6 rounded-3xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20">
+                    <div className="flex items-center justify-between mb-4">
+                      <h4 className="text-sm font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                        AI Confidence
+                      </h4>
+                      <Brain className="w-6 h-6 text-blue-500" />
+                    </div>
+                    <div className="text-3xl font-extrabold text-gray-900 dark:text-white mb-1">
+                      {analysisResults.confidence}%
+                    </div>
+                    <div className="w-full bg-blue-200 dark:bg-blue-800 rounded-full h-1.5 mt-2">
+                      <div
+                        className="bg-blue-600 h-1.5 rounded-full"
+                        style={{ width: `${analysisResults.confidence}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Priority Level Card */}
+                  <div className="p-6 rounded-3xl border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20">
+                    <div className="flex items-center justify-between mb-4">
+                      <h4 className="text-sm font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                        Priority Level
+                      </h4>
+                      <Target className="w-6 h-6 text-purple-500" />
+                    </div>
+                    <div className="text-3xl font-extrabold text-gray-900 dark:text-white mb-1">
+                      {analysisResults.priority}
+                    </div>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                      Recommended action timeline
+                    </p>
+                  </div>
+                </div>
+
                 {/* Quick Actions Bar */}
-                <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4 flex items-center justify-between">
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center">
-                    <FileText className="w-6 h-6 mr-2 text-blue-600" />
-                    Medical Analysis Report
-                  </h3>
-                  <div className="flex space-x-2">
+                <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+                  <div className="flex items-center space-x-3">
+                    <div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
+                      <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-gray-900 dark:text-white">
+                        Analysis Report Ready
+                      </h3>
+                      <p className="text-xs text-gray-500">
+                        Generated on {new Date().toLocaleDateString()}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-3">
                     <button
                       onClick={async () => {
                         try {
-                          toast.loading("Generating PDF report...", { id: "pdf-gen" });
-                          
-                          // Prepare data for PDF generation
+                          toast.loading("Generating PDF report...", {
+                            id: "pdf-gen",
+                          });
                           const pdfData = {
                             patient_id: patientId || "UNKNOWN",
                             patient_name: patientInfo.name || "Unknown Patient",
@@ -2183,33 +2239,26 @@ const AnalyzePage = () => {
                             metadata: {
                               age: patientInfo.age,
                               symptoms: patientInfo.symptoms,
-                              medicalHistory: patientInfo.medicalHistory
-                            }
+                              medicalHistory: patientInfo.medicalHistory,
+                            },
                           };
-                          
-                          // Generate PDF on backend
                           const response = await generatePDFReport(pdfData);
-                          
-                          toast.success(`Report saved to Output folder: ${response.filename}`, { 
+                          toast.success(`Report saved: ${response.filename}`, {
                             id: "pdf-gen",
-                            duration: 5000 
                           });
-                          
-                          // Optional: Trigger download to browser as well
-                          // You can comment this out if you only want to save to Output folder
-                          // const blob = await downloadReport(response.report_id);
-                          // triggerDownload(blob, response.filename);
-                          
                         } catch (error) {
                           console.error("Failed to generate PDF:", error);
-                          toast.error("Failed to generate PDF report", { id: "pdf-gen" });
+                          toast.error("Failed to generate PDF report", {
+                            id: "pdf-gen",
+                          });
                         }
                       }}
-                      className="flex items-center px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors"
+                      className="flex items-center px-4 py-2.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 font-medium rounded-xl transition-colors"
                     >
                       <Download className="w-4 h-4 mr-2" />
-                      Save to Output
+                      Export PDF
                     </button>
+
                     <button
                       onClick={() => {
                         setAnalysisResults(null);
@@ -2224,7 +2273,7 @@ const AnalyzePage = () => {
                         setSelectedFile(null);
                         setImagePreview(null);
                       }}
-                      className="flex items-center px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors"
+                      className="flex items-center px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl transition-colors shadow-lg shadow-blue-500/20"
                     >
                       <Plus className="w-4 h-4 mr-2" />
                       New Analysis
@@ -2232,29 +2281,33 @@ const AnalyzePage = () => {
                   </div>
                 </div>
 
-                {/* Professional Medical Report */}
-                <MedicalReport
-                  analysisResults={analysisResults}
-                  patientInfo={patientInfo}
-                  patientId={patientId}
-                />
+                {/* Detailed Report Component */}
+                <div className="bg-white dark:bg-gray-800 rounded-3xl border border-gray-200 dark:border-gray-700 overflow-hidden shadow-xl">
+                  <MedicalReport
+                    analysisResults={analysisResults}
+                    patientInfo={patientInfo}
+                    patientId={patientId}
+                  />
+                </div>
               </>
             ) : (
-              <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-12 text-center">
-                <Activity className="w-16 h-16 text-gray-400 dark:text-gray-500 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                  No Analysis Results
+              <div className="bg-white dark:bg-gray-800 rounded-3xl border border-gray-200 dark:border-gray-700 p-16 text-center shadow-lg">
+                <div className="w-24 h-24 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center mx-auto mb-6">
+                  <Activity className="w-10 h-10 text-gray-400 dark:text-gray-500" />
+                </div>
+                <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-3">
+                  No Analysis Results Yet
                 </h3>
-                <p className="text-gray-600 dark:text-gray-400 mb-6">
-                  Complete the previous steps and run an analysis to view
-                  results
+                <p className="text-gray-500 dark:text-gray-400 mb-8 max-w-md mx-auto">
+                  Complete the patient information and upload medical files to
+                  start a comprehensive AI analysis.
                 </p>
                 <button
                   onClick={() => setActiveTab("upload")}
-                  className="inline-flex items-center px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+                  className="inline-flex items-center px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-all shadow-lg hover:shadow-blue-500/30 transform hover:-translate-y-1"
                 >
                   <Upload className="w-5 h-5 mr-2" />
-                  Start Analysis
+                  Start New Analysis
                 </button>
               </div>
             )}
@@ -2267,56 +2320,90 @@ const AnalyzePage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-300">
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-300 font-sans">
       <NavigationBar />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
-        <div className="mb-8">
+        {/* Header Section */}
+        <div className="mb-10 relative">
+          <div className="absolute inset-0 bg-gradient-to-r from-blue-500/10 to-purple-500/10 blur-3xl -z-10 rounded-full transform -translate-y-1/2"></div>
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            className="text-center"
+            className="text-center space-y-4"
           >
-            <h1 className="text-4xl font-bold text-gray-900 dark:text-gray-100 mb-2 transition-colors duration-300">
-              🧠 Medical AI Analysis
+            <div className="inline-flex items-center justify-center p-3 bg-blue-100 dark:bg-blue-900/30 rounded-2xl mb-2">
+              <Brain className="w-8 h-8 text-blue-600 dark:text-blue-400" />
+            </div>
+            <h1 className="text-5xl font-extrabold text-gray-900 dark:text-white tracking-tight">
+              Medical{" "}
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-purple-600">
+                AI Analysis
+              </span>
             </h1>
-            <p className="text-xl text-gray-600 dark:text-gray-400 transition-colors duration-300">
-              AI-powered medical analysis and diagnosis
+            <p className="text-xl text-gray-600 dark:text-gray-300 max-w-2xl mx-auto leading-relaxed">
+              Advanced multi-agent diagnostic system powered by state-of-the-art
+              medical AI models
             </p>
           </motion.div>
         </div>
 
-        {/* Multi-Agent System Status */}
+        {/* System Status Bar */}
         {agentsStatus && (
-          <div className="bg-gradient-to-r from-green-50 to-blue-50 dark:from-green-900/20 dark:to-blue-900/20 rounded-lg border border-green-200 dark:border-green-800/60 p-4 mb-6 transition-colors duration-300">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <div className="w-3 h-3 bg-green-500 rounded-full animate-pulse"></div>
-                <span className="font-medium text-gray-900 dark:text-gray-100 transition-colors duration-300">
-                  🤖 Multi-Agent AI System: Active
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-white/80 dark:bg-gray-800/80 backdrop-blur-md rounded-2xl border border-gray-200 dark:border-gray-700 p-4 mb-8 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4"
+          >
+            <div className="flex items-center space-x-3">
+              <div className="relative">
+                <div className="w-3 h-3 bg-green-500 rounded-full animate-ping absolute inset-0"></div>
+                <div className="w-3 h-3 bg-green-500 rounded-full relative"></div>
+              </div>
+              <div>
+                <span className="font-semibold text-gray-900 dark:text-white block">
+                  System Operational
+                </span>
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  {agentsStatus.agents
+                    ? Object.keys(agentsStatus.agents).length
+                    : 0}{" "}
+                  Active Agents
                 </span>
               </div>
             </div>
-            <div className="mt-2 text-sm text-gray-600 dark:text-gray-300 transition-colors duration-300">
-              {Object.keys(agentsStatus.agents).length} AI agents ready •
-              Explainable AI • Visual Heatmaps • Real-time Monitoring
+
+            <div className="flex items-center space-x-6 text-sm text-gray-600 dark:text-gray-300">
+              <div className="flex items-center space-x-2">
+                <Shield className="w-4 h-4 text-blue-500" />
+                <span>HIPAA Compliant</span>
+              </div>
+              <div className="flex items-center space-x-2">
+                <Activity className="w-4 h-4 text-purple-500" />
+                <span>Real-time Inference</span>
+              </div>
+              <div className="flex items-center space-x-2">
+                <Database className="w-4 h-4 text-emerald-500" />
+                <span>Secure Storage</span>
+              </div>
             </div>
-          </div>
+          </motion.div>
         )}
 
-        {/* Enhanced Analysis Type Selector */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 mb-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-              🧠 Multi-Agent Analysis Types
-            </h3>
-            <span className="text-sm text-gray-500 dark:text-gray-400">
-              Select an AI analysis mode
-            </span>
+        {/* Analysis Type Selection */}
+        <div className="mb-10">
+          <div className="flex items-center justify-between mb-6">
+            <div>
+              <h3 className="text-xl font-bold text-gray-900 dark:text-white">
+                Select Analysis Mode
+              </h3>
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                Choose the specialized AI workflow for your needs
+              </p>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {ANALYSIS_TYPES.map((type) => {
               const IconComponent = type.icon;
               const isSelected = selectedAnalysisType === type.id;
@@ -2324,147 +2411,186 @@ const AnalyzePage = () => {
               return (
                 <motion.div
                   key={type.id}
-                  whileHover={{ scale: 1.02 }}
+                  whileHover={{ y: -4 }}
                   whileTap={{ scale: 0.98 }}
+                  onClick={() => setSelectedAnalysisType(type.id)}
                   className={`
-                    p-5 rounded-xl border-2 cursor-pointer transition-all relative overflow-hidden
+                    relative p-6 rounded-2xl border-2 cursor-pointer transition-all duration-300
                     ${
                       isSelected
-                        ? `border-${type.color}-500 bg-${type.color}-50 shadow-lg dark:bg-opacity-10`
-                        : "border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 hover:shadow-md bg-white dark:bg-gray-800"
+                        ? `border-${type.color}-500 bg-white dark:bg-gray-800 shadow-xl shadow-${type.color}-500/10`
+                        : "border-transparent bg-white dark:bg-gray-800 shadow-md hover:shadow-lg hover:border-gray-200 dark:hover:border-gray-700"
                     }
                   `}
-                  onClick={() => setSelectedAnalysisType(type.id)}
                 >
-                  {/* Selection indicator */}
+                  {/* Background Gradient for Selected State */}
                   {isSelected && (
                     <div
-                      className={`absolute top-0 right-0 w-0 h-0 border-l-[20px] border-l-transparent border-t-[20px] border-t-${type.color}-500`}
-                    >
-                      <CheckCircle className="absolute -top-4 -right-4 w-3 h-3 text-white" />
-                    </div>
+                      className={`absolute inset-0 bg-gradient-to-br from-${type.color}-50 to-transparent dark:from-${type.color}-900/20 opacity-50 pointer-events-none`}
+                    />
                   )}
 
-                  <div className="flex items-start space-x-3">
-                    <div
-                      className={`p-3 rounded-lg ${
-                        isSelected
-                          ? `bg-${type.color}-100 dark:bg-opacity-20`
-                          : "bg-gray-100 dark:bg-gray-700"
-                      }`}
-                    >
-                      <IconComponent
-                        className={`w-6 h-6 ${
-                          isSelected
-                            ? `text-${type.color}-600 dark:text-${type.color}-400`
-                            : "text-gray-600 dark:text-gray-300"
-                        }`}
-                      />
-                    </div>
-
-                    <div className="flex-1">
-                      <h4 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">
-                        {type.name}
-                      </h4>
-                      <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
-                        {type.description}
-                      </p>
-
-                      {/* AI Agents */}
-                      <div className="mb-2">
-                        <div className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                          AI Agents:
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {type.agents.map((agent, index) => (
-                            <span
-                              key={index}
-                              className={`
-                              px-2 py-1 text-xs rounded-full 
-                              ${
-                                isSelected
-                                  ? `bg-${type.color}-200 text-${type.color}-800 dark:bg-opacity-30 dark:text-${type.color}-200`
-                                  : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200"
-                              }
-                            `}
-                            >
-                              {agent}
-                            </span>
-                          ))}
-                        </div>
+                  <div className="relative z-10">
+                    <div className="flex justify-between items-start mb-4">
+                      <div
+                        className={`p-3 rounded-xl bg-${type.color}-100 dark:bg-${type.color}-900/30 text-${type.color}-600 dark:text-${type.color}-400`}
+                      >
+                        <IconComponent className="w-6 h-6" />
                       </div>
-
-                      {/* Features */}
-                      {type.features && (
-                        <div>
-                          <div className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                            Features:
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {type.features.slice(0, 2).map((feature, index) => (
-                              <span
-                                key={index}
-                                className="text-xs text-gray-600 bg-gray-100 dark:bg-gray-700 dark:text-gray-300 px-2 py-1 rounded"
-                              >
-                                {feature}
-                              </span>
-                            ))}
-                          </div>
+                      {isSelected && (
+                        <div className="bg-blue-500 text-white p-1 rounded-full">
+                          <CheckCircle className="w-4 h-4" />
                         </div>
                       )}
                     </div>
+                    <h4
+                      className={`text-lg font-bold mb-2 ${
+                        isSelected
+                          ? "text-gray-900 dark:text-white"
+                          : "text-gray-700 dark:text-gray-200"
+                      }`}
+                    >
+                      {type.name}
+                    </h4>
+                    <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                      {type.description}
+                    </p>
+                    <ul className="space-y-2">
+                      {type.features.slice(0, 3).map((feature, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-center text-xs text-gray-600 dark:text-gray-300"
+                        >
+                          <div className="w-1.5 h-1.5 rounded-full bg-gray-400 mr-2" />
+                          {feature}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 </motion.div>
               );
             })}
           </div>
-
-          {/* Selected Analysis Info */}
-          {selectedAnalysisType && (
-            <div className="mt-4 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
-              <div className="flex items-center space-x-2 mb-2">
-                <Brain className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span className="font-medium text-gray-900 dark:text-gray-100">
-                  Selected:{" "}
-                  {
-                    ANALYSIS_TYPES.find((t) => t.id === selectedAnalysisType)
-                      ?.name
-                  }
-                </span>
-              </div>
-              <div className="text-sm text-gray-600 dark:text-gray-300">
-                This analysis will utilize specialized AI agents for
-                comprehensive medical insights with explainable AI and visual
-                analytics.
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Tabs */}
-        <div className="mb-6">
-          <nav className="flex space-x-1 bg-gray-100 dark:bg-gray-800 rounded-lg p-1">
+        {/* Agent Selection for Comprehensive Analysis */}
+        {selectedAnalysisType === "comprehensive" && (
+          <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700 mb-8 shadow-lg">
+            <h4 className="text-lg font-bold text-gray-900 dark:text-white mb-4 flex items-center">
+              <Brain className="w-5 h-5 mr-2 text-purple-500" />
+              Select Active Agents
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[
+                {
+                  id: "history",
+                  label: "History Synthesis Agent",
+                  desc: "Analyzes past records",
+                },
+                {
+                  id: "image",
+                  label: "Image Analysis Agent",
+                  desc: "Processes medical imaging",
+                },
+                {
+                  id: "drug",
+                  label: "Drug Safety Agent",
+                  desc: "Checks interactions",
+                },
+                {
+                  id: "clinical",
+                  label: "Clinical Decision Agent",
+                  desc: "Provides recommendations",
+                },
+                {
+                  id: "research",
+                  label: "Research Agent",
+                  desc: "Finds latest evidence",
+                },
+              ].map((agent) => (
+                <div
+                  key={agent.id}
+                  onClick={() =>
+                    setSelectedAgents((prev) => ({
+                      ...prev,
+                      [agent.id]: !prev[agent.id],
+                    }))
+                  }
+                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                    selectedAgents[agent.id]
+                      ? "border-purple-500 bg-purple-50 dark:bg-purple-900/20"
+                      : "border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700"
+                  }`}
+                >
+                  <div className="flex items-center space-x-3">
+                    <div
+                      className={`w-5 h-5 rounded border flex items-center justify-center ${
+                        selectedAgents[agent.id]
+                          ? "bg-purple-500 border-purple-500"
+                          : "border-gray-400"
+                      }`}
+                    >
+                      {selectedAgents[agent.id] && (
+                        <CheckCircle className="w-3.5 h-3.5 text-white" />
+                      )}
+                    </div>
+                    <div>
+                      <p className="font-medium text-gray-900 dark:text-white">
+                        {agent.label}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        {agent.desc}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Modern Tab Navigation */}
+        <div className="mb-8 sticky top-4 z-30 bg-gray-50/90 dark:bg-gray-900/90 backdrop-blur-sm py-2">
+          <div className="bg-white dark:bg-gray-800 p-1.5 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 inline-flex w-full md:w-auto">
             {tabs.map((tab) => {
               const IconComponent = tab.icon;
+              const isActive = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
                   className={`
-                    flex items-center space-x-2 px-4 py-2 rounded-md text-sm font-medium transition-colors
+                    flex-1 md:flex-none flex items-center justify-center space-x-2 px-6 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 relative
                     ${
-                      activeTab === tab.id
-                        ? "bg-white dark:bg-gray-700 text-blue-600 dark:text-blue-400 shadow-sm"
-                        : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
+                      isActive
+                        ? "text-blue-600 dark:text-blue-400"
+                        : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
                     }
                   `}
                 >
-                  <IconComponent className="w-4 h-4" />
-                  <span>{tab.label}</span>
+                  {isActive && (
+                    <motion.div
+                      layoutId="activeTab"
+                      className="absolute inset-0 bg-blue-50 dark:bg-blue-900/20 rounded-lg"
+                      transition={{
+                        type: "spring",
+                        bounce: 0.2,
+                        duration: 0.6,
+                      }}
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center space-x-2">
+                    <IconComponent
+                      className={`w-4 h-4 ${
+                        isActive ? "stroke-2" : "stroke-1.5"
+                      }`}
+                    />
+                    <span>{tab.label}</span>
+                  </span>
                 </button>
               );
             })}
-          </nav>
+          </div>
         </div>
 
         {/* Tab Content */}

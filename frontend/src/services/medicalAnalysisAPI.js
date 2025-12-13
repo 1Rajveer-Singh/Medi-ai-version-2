@@ -36,7 +36,17 @@ class MedicalAnalysisAPI {
     this.client.interceptors.response.use(
       (response) => response,
       (error) => {
-        console.error('API Error:', error.response?.data || error.message);
+        if (error.response) {
+          console.error('API Error:', {
+            status: error.response.status,
+            data: error.response.data,
+            url: error.config?.url
+          });
+        } else if (error.request) {
+          console.error('Network Error:', error.message);
+        } else {
+          console.error('API Error:', error.message);
+        }
         return Promise.reject(error);
       }
     );
@@ -350,25 +360,50 @@ class MedicalAnalysisAPI {
    */
   async createPatient(patientData, photoFile = null) {
     try {
+      // Always use FormData because backend expects patient_data as a form field
+      const formData = new FormData();
+      formData.append('patient_data', JSON.stringify(patientData));
+      
       if (photoFile) {
-        // Create FormData for multipart upload with photo
-        const formData = new FormData();
         formData.append('photo', photoFile);
-        formData.append('patient_data', JSON.stringify(patientData));
-        
-        const response = await this.client.post('/patients', formData, {
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          }
-        });
-        return response.data;
-      } else {
-        // Send JSON data without photo
-        const response = await this.client.post('/patients', patientData);
-        return response.data;
       }
+      
+      // Explicitly set Content-Type to multipart/form-data to override the default application/json
+      // Axios/Browser will automatically append the boundary
+      const response = await this.client.post('/patients', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+        timeout: 60000, // 60 second timeout for uploads
+      });
+      return response.data;
     } catch (error) {
-      throw new Error(`Failed to create patient: ${error.response?.data?.detail || error.message}`);
+      console.error('Create patient error details:', {
+        message: error.message,
+        code: error.code,
+        status: error.response?.status,
+        statusText: error.response?.statusText,
+        data: error.response?.data,
+        config: {
+          url: error.config?.url,
+          method: error.config?.method,
+        }
+      });
+      
+      // Check for network errors
+      if (error.code === 'ERR_NETWORK' || error.message === 'Network Error') {
+        throw new Error('Network Error: Please ensure the backend server is running on http://localhost:8000');
+      }
+      
+      let errorDetail = error.response?.data?.detail || error.message;
+      if (typeof errorDetail === 'object') {
+        try {
+            errorDetail = JSON.stringify(errorDetail);
+        } catch (e) {
+            errorDetail = "Unknown error object";
+        }
+      }
+      throw new Error(`Failed to create patient: ${errorDetail}`);
     }
   }
 
@@ -377,25 +412,39 @@ class MedicalAnalysisAPI {
    */
   async updatePatient(patientId, patientData, photoFile = null) {
     try {
+      // Always use FormData because backend expects patient_data as a form field
+      const formData = new FormData();
+      formData.append('patient_data', JSON.stringify(patientData));
+      
       if (photoFile) {
-        // Create FormData for multipart upload with photo
-        const formData = new FormData();
         formData.append('photo', photoFile);
-        formData.append('patient_data', JSON.stringify(patientData));
-        
-        const response = await this.client.put(`/patients/${patientId}`, formData, {
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          }
-        });
-        return response.data;
-      } else {
-        // Send JSON data without photo
-        const response = await this.client.put(`/patients/${patientId}`, patientData);
-        return response.data;
       }
+      
+      // Explicitly set Content-Type to multipart/form-data to override the default application/json
+      // Axios/Browser will automatically append the boundary
+      const response = await this.client.put(`/patients/${patientId}`, formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        }
+      });
+      return response.data;
     } catch (error) {
-      throw new Error(`Failed to update patient: ${error.response?.data?.detail || error.message}`);
+      console.error('Update patient error details:', {
+        status: error.response?.status,
+        statusText: error.response?.statusText,
+        data: error.response?.data,
+        message: error.message
+      });
+      
+      let errorDetail = error.response?.data?.detail || error.message;
+      if (typeof errorDetail === 'object') {
+        try {
+            errorDetail = JSON.stringify(errorDetail);
+        } catch (e) {
+            errorDetail = "Unknown error object";
+        }
+      }
+      throw new Error(`Failed to update patient: ${errorDetail}`);
     }
   }
 
@@ -407,11 +456,7 @@ class MedicalAnalysisAPI {
       const formData = new FormData();
       formData.append('photo', photoFile);
       
-      const response = await this.client.post(`/patients/${patientId}/photo`, formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        }
-      });
+      const response = await this.client.post(`/patients/${patientId}/photo`, formData);
       return response.data;
     } catch (error) {
       throw new Error(`Failed to upload photo: ${error.response?.data?.detail || error.message}`);

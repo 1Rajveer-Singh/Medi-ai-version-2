@@ -8,12 +8,14 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime
 from loguru import logger
 import json
+from pathlib import Path
 
 # Import all agent tasks
 from agents.history_agent import analyze_patient_history
 from agents.image_agent import analyze_medical_image
 from agents.drug_agent import analyze_drug_safety
 from agents.research_agent import research_evidence_support
+from agents.clinical_agent import analyze_clinical_decision
 
 
 @celery_app.task(bind=True, name='agents.orchestrator.comprehensive_analysis')
@@ -24,7 +26,8 @@ def orchestrate_comprehensive_analysis(
     image_s3_path: str = None,
     medications: List[str] = None,
     conditions: List[str] = None,
-    request_metadata: Dict[str, Any] = None
+    request_metadata: Dict[str, Any] = None,
+    selected_agents: List[str] = None
 ) -> Dict[str, Any]:
     """
     Orchestrate full multi-agent analysis workflow
@@ -43,11 +46,16 @@ def orchestrate_comprehensive_analysis(
         medications: List of current medications
         conditions: List of known conditions
         request_metadata: Additional request context
+        selected_agents: List of agents to run (default: all)
         
     Returns:
         Aggregated results from all agents
     """
     logger.info(f"[Orchestrator] Starting comprehensive analysis {analysis_id} for patient {patient_id}")
+    
+    # Default to all agents if not specified
+    if not selected_agents:
+        selected_agents = ['history', 'image', 'drug', 'clinical', 'research']
     
     try:
         self.update_state(
@@ -57,30 +65,33 @@ def orchestrate_comprehensive_analysis(
                 'total': 100,
                 'status': 'Initializing multi-agent workflow...',
                 'agents_completed': [],
-                'agents_pending': ['history', 'image', 'drug', 'research']
+                'agents_pending': selected_agents
             }
         )
         
         # PHASE 1: Patient History (Foundation)
-        logger.info(f"[Orchestrator] Phase 1: Gathering patient history")
-        self.update_state(
-            state='PROGRESS',
-            meta={'current': 15, 'total': 100, 'status': 'Gathering patient history...'}
-        )
-        
-        history_result = analyze_patient_history.apply_async(
-            kwargs={
-                'patient_id': patient_id,
-                'analysis_id': analysis_id,
-                'lookback_days': 90
-            }
-        ).get(timeout=60)  # 60 second timeout
-        
-        logger.info(f"[Orchestrator] History Agent completed with confidence {history_result.get('confidence', 0)}")
+        history_result = {}
+        if 'history' in selected_agents:
+            logger.info(f"[Orchestrator] Phase 1: Gathering patient history")
+            self.update_state(
+                state='PROGRESS',
+                meta={'current': 15, 'total': 100, 'status': 'Gathering patient history...'}
+            )
+            
+            history_result = analyze_patient_history.apply_async(
+                kwargs={
+                    'patient_id': patient_id,
+                    'analysis_id': analysis_id,
+                    'lookback_days': 90
+                }
+            ).get(timeout=60)  # 60 second timeout
+            
+            save_agent_data('history', history_result, patient_id)
+            logger.info(f"[Orchestrator] History Agent completed with confidence {history_result.get('confidence', 0)}")
         
         # PHASE 2: Image Analysis (if provided)
         image_result = None
-        if image_s3_path:
+        if 'image' in selected_agents and image_s3_path:
             logger.info(f"[Orchestrator] Phase 2: Analyzing medical image")
             self.update_state(
                 state='PROGRESS',
@@ -104,11 +115,12 @@ def orchestrate_comprehensive_analysis(
                 }
             ).get(timeout=120)  # 2 minute timeout for image processing
             
+            save_agent_data('image', image_result, patient_id)
             logger.info(f"[Orchestrator] Image Agent completed with confidence {image_result.get('confidence', 0)}")
         
         # PHASE 3: Drug Safety Analysis (parallel - uses history context)
         drug_result = None
-        if medications:
+        if 'drug' in selected_agents and medications:
             logger.info(f"[Orchestrator] Phase 3: Analyzing drug safety")
             self.update_state(
                 state='PROGRESS',
@@ -137,13 +149,41 @@ def orchestrate_comprehensive_analysis(
                 }
             ).get(timeout=60)
             
+            save_agent_data('drug', drug_result, patient_id)
             logger.info(f"[Orchestrator] Drug Agent completed - {drug_result.get('severity', 'none')} issues found")
+        
+        # PHASE 3.5: Clinical Decision Support
+        clinical_result = None
+        if 'clinical' in selected_agents:
+            logger.info(f"[Orchestrator] Phase 3.5: Clinical Decision Support")
+            self.update_state(
+                state='PROGRESS',
+                meta={
+                    'current': 70,
+                    'total': 100,
+                    'status': 'Running clinical decision support...',
+                    'agents_completed': ['history', 'image', 'drug']
+                }
+            )
+            
+            clinical_result = analyze_clinical_decision.apply_async(
+                kwargs={
+                    'patient_id': patient_id,
+                    'clinical_context': history_result.get('demographics', {}),
+                    'medical_history': history_result.get('demographics', {}),
+                    'medications': medications,
+                    'analysis_id': analysis_id
+                }
+            ).get(timeout=60)
+            
+            save_agent_data('clinical', clinical_result, patient_id)
+            logger.info(f"[Orchestrator] Clinical Agent completed")
         
         # PHASE 4: Research Evidence (conditional - only if significant findings)
         research_result = None
         should_run_research = _should_run_research_agent(image_result, drug_result)
         
-        if should_run_research:
+        if 'research' in selected_agents and should_run_research:
             logger.info(f"[Orchestrator] Phase 4: Searching research evidence")
             self.update_state(
                 state='PROGRESS',
@@ -166,6 +206,7 @@ def orchestrate_comprehensive_analysis(
                 }
             ).get(timeout=90)
             
+            save_agent_data('research', research_result, patient_id)
             logger.info(f"[Orchestrator] Research Agent completed - {len(research_result.get('evidence', []))} evidence items found")
         
         # PHASE 5: Aggregate Results
@@ -181,17 +222,18 @@ def orchestrate_comprehensive_analysis(
             history_result=history_result,
             image_result=image_result,
             drug_result=drug_result,
+            clinical_result=clinical_result,
             research_result=research_result
         )
         
         # Calculate overall analysis confidence
         aggregated_results['overall_confidence'] = _calculate_overall_confidence(
-            history_result, image_result, drug_result, research_result
+            history_result, image_result, drug_result, clinical_result, research_result
         )
         
         # Generate unified clinical summary
         aggregated_results['clinical_summary'] = _generate_unified_summary(
-            history_result, image_result, drug_result, research_result
+            history_result, image_result, drug_result, clinical_result, research_result
         )
         
         # Add priority flags and recommendations
@@ -200,7 +242,7 @@ def orchestrate_comprehensive_analysis(
         )
         
         aggregated_results['recommendations'] = _generate_unified_recommendations(
-            history_result, image_result, drug_result, research_result
+            history_result, image_result, drug_result, clinical_result, research_result
         )
         
         logger.info(f"[Orchestrator] Comprehensive analysis {analysis_id} completed successfully")
@@ -304,6 +346,35 @@ def orchestrate_drug_safety_analysis(
 
 # Helper Functions
 
+def save_agent_data(agent_name: str, data: Dict[str, Any], patient_id: str):
+    """Save agent data to JSON file in Agent data folder"""
+    try:
+        base_path = Path(__file__).parent / "Agent data"
+        agent_folder_map = {
+            "history": "History Agent",
+            "image": "Image Agent",
+            "drug": "Drug Agent",
+            "clinical": "Clinical Agent",
+            "research": "Research Agent"
+        }
+        
+        folder_name = agent_folder_map.get(agent_name)
+        if not folder_name:
+            return
+            
+        folder_path = base_path / folder_name
+        folder_path.mkdir(parents=True, exist_ok=True)
+        
+        filename = f"{patient_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        file_path = folder_path / filename
+        
+        with open(file_path, 'w') as f:
+            json.dump(data, f, indent=2, default=str)
+            
+    except Exception as e:
+        logger.error(f"Failed to save agent data for {agent_name}: {e}")
+
+
 def _should_run_research_agent(image_result: Dict, drug_result: Dict) -> bool:
     """
     Determine if research agent should run based on findings severity
@@ -358,7 +429,8 @@ def _aggregate_agent_results(
     history_result: Dict,
     image_result: Optional[Dict],
     drug_result: Optional[Dict],
-    research_result: Optional[Dict]
+    research_result: Optional[Dict],
+    clinical_result: Optional[Dict] = None
 ) -> Dict[str, Any]:
     """
     Aggregate results from all agents into unified structure
@@ -375,21 +447,24 @@ def _aggregate_agent_results(
         'image_analysis': image_result,
         'drug_safety': drug_result,
         'research_evidence': research_result,
+        'clinical_decision': clinical_result,
         
         # Metadata
         'agents_executed': [
             'history',
             'image' if image_result else None,
             'drug' if drug_result else None,
-            'research' if research_result else None
+            'research' if research_result else None,
+            'clinical' if clinical_result else None
         ],
         'execution_metadata': {
-            'total_agents': sum([1, 1 if image_result else 0, 1 if drug_result else 0, 1 if research_result else 0]),
+            'total_agents': sum([1, 1 if image_result else 0, 1 if drug_result else 0, 1 if research_result else 0, 1 if clinical_result else 0]),
             'successful_agents': sum([
                 1 if history_result.get('status') == 'completed' else 0,
                 1 if image_result and image_result.get('status') == 'completed' else 0,
                 1 if drug_result and drug_result.get('status') == 'completed' else 0,
-                1 if research_result and research_result.get('status') == 'completed' else 0
+                1 if research_result and research_result.get('status') == 'completed' else 0,
+                1 if clinical_result and clinical_result.get('status') == 'completed' else 0
             ])
         }
     }
@@ -399,7 +474,8 @@ def _calculate_overall_confidence(
     history_result: Dict,
     image_result: Optional[Dict],
     drug_result: Optional[Dict],
-    research_result: Optional[Dict]
+    research_result: Optional[Dict],
+    clinical_result: Optional[Dict] = None
 ) -> float:
     """
     Calculate weighted overall confidence score
@@ -426,6 +502,11 @@ def _calculate_overall_confidence(
     if research_result:
         confidences.append(research_result.get('confidence', 0.5))
         weights.append(0.8)
+
+    # Clinical confidence (weight: 1.3)
+    if clinical_result:
+        confidences.append(0.85) # Mock confidence for clinical
+        weights.append(1.3)
     
     if not confidences:
         return 0.5
@@ -440,7 +521,8 @@ def _generate_unified_summary(
     history_result: Dict,
     image_result: Optional[Dict],
     drug_result: Optional[Dict],
-    research_result: Optional[Dict]
+    research_result: Optional[Dict],
+    clinical_result: Optional[Dict] = None
 ) -> str:
     """
     Generate unified clinical summary from all agents
@@ -473,6 +555,11 @@ def _generate_unified_summary(
                 f"Medication review identified {interaction_count} {severity}-severity drug interaction(s)."
             )
     
+    # Clinical insights
+    if clinical_result:
+        risk = clinical_result.get('risk_stratification', {}).get('risk_level', 'Unknown')
+        summary_parts.append(f"Clinical risk stratification indicates {risk} risk.")
+
     # Research support
     if research_result:
         evidence_count = len(research_result.get('evidence', []))
@@ -486,7 +573,8 @@ def _generate_unified_summary(
 
 def _identify_priority_flags(
     image_result: Optional[Dict],
-    drug_result: Optional[Dict]
+    drug_result: Optional[Dict],
+    clinical_result: Optional[Dict] = None
 ) -> List[Dict[str, Any]]:
     """
     Identify critical issues requiring immediate attention
@@ -524,6 +612,18 @@ def _identify_priority_flags(
                         'action_required': 'Consider medication adjustment'
                     })
     
+    # High clinical risk
+    if clinical_result:
+        risk = clinical_result.get('risk_stratification', {}).get('risk_level')
+        if risk == 'High':
+            flags.append({
+                'type': 'clinical_risk',
+                'source': 'clinical_decision',
+                'severity': 'major',
+                'description': 'High clinical risk score',
+                'action_required': 'Close monitoring required'
+            })
+    
     return flags
 
 
@@ -531,7 +631,8 @@ def _generate_unified_recommendations(
     history_result: Dict,
     image_result: Optional[Dict],
     drug_result: Optional[Dict],
-    research_result: Optional[Dict]
+    research_result: Optional[Dict],
+    clinical_result: Optional[Dict] = None
 ) -> List[str]:
     """
     Generate unified clinical recommendations
@@ -552,6 +653,10 @@ def _generate_unified_recommendations(
         if severity in ['critical', 'major']:
             recommendations.extend(drug_result.get('recommendations', []))
     
+    # Clinical recommendations
+    if clinical_result:
+        recommendations.extend(clinical_result.get('recommendations', []))
+
     # Research-based recommendations
     if research_result:
         research_recs = research_result.get('recommendations', [])

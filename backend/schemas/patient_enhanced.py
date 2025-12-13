@@ -185,9 +185,11 @@ class PatientResponse(BaseModel):
     """Schema for patient response - comprehensive view"""
     id: int
     mrn: str
+    patient_id: str
     
     # Nested data structures
     basic_information: Dict[str, Any]
+    identity_documents: Dict[str, Any]
     contact_information: Dict[str, Any]
     emergency_contact: Dict[str, Any]
     insurance_information: Dict[str, Any]

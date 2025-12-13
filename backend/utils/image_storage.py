@@ -14,7 +14,9 @@ import io
 
 
 # Base image directory
-IMAGE_BASE_DIR = Path(r"C:\Users\rkste\Desktop\Meadi-ai\img")
+# Use relative path from project root or environment variable
+PROJECT_ROOT = Path(__file__).parent.parent.parent
+IMAGE_BASE_DIR = Path(os.getenv("IMAGE_STORAGE_PATH", PROJECT_ROOT / "img"))
 PATIENT_PHOTOS_DIR = IMAGE_BASE_DIR / "patients"
 
 # Image settings
